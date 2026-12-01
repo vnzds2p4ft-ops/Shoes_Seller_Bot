@@ -1,5 +1,6 @@
 import os
 import logging
+from catalog import load_catalog
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
