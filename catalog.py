@@ -52,7 +52,16 @@ async def load_catalog():
         }
 
         products.append(product)
-
+    for p in products[:15]:
+        logging.info(
+            "GROUP TEST: %s | group=%s | code=%s | sizes=%s | available=%s | qty=%s",
+            p["name"],
+            p["group_id"],
+            p["vendor_code"],
+            p["sizes"],
+            p["available"],
+            p["quantity"]
+        )
     logging.info("Catalog loaded: %s items", len(products))
 
     return products
