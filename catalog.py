@@ -4,11 +4,15 @@ import asyncio
 import logging
 import aiohttp
 import xml.etree.ElementTree as ET
+import time
 
 FEED_URL = os.getenv("FEED_URL")
+CACHE_TTL = 300
+_catalog_cache = None
+_cache_time = 0
+_cache_lock = asyncio.Lock()
 
-
-async def load_catalog():
+async def _fetch_catalog():
     if not FEED_URL:
         raise ValueError("FEED_URL is not configured")
 
@@ -92,7 +96,18 @@ async def load_catalog():
 
     return result
 
+async def load_catalog():
+    global _catalog_cache, _cache_time
 
+    async with _cache_lock:
+        if _catalog_cache is not None:
+            if time.monotonic() - _cache_time < CACHE_TTL:
+                return _catalog_cache
+
+        _catalog_cache = await _fetch_catalog()
+        _cache_time = time.monotonic()
+
+        return _catalog_cache
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(load_catalog())
