@@ -31,7 +31,8 @@ async def _fetch_catalog():
 
         for param in item.findall("param"):
             name = param.get("name", "").lower().strip()
-
+            if len(products) == 0:
+                print("CRM PARAM:", param.attrib, param.text)
             if name in ("розмір", "размер", "size"):
                 if param.text:
                     sizes.append(param.text.strip())
