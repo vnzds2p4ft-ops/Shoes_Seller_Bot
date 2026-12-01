@@ -62,9 +62,81 @@ async def home(callback: CallbackQuery):
         reply_markup=main_menu()
     )
 
+def get_brand(product):
+    name = product.get("name", "").strip().lower()
 
+    brands = [
+        "New Balance",
+        "Nike",
+        "Adidas",
+        "Asics",
+        "Puma",
+        "Reebok",
+        "Jordan",
+        "Salomon",
+        "Converse",
+        "Vans",
+        "Hoka",
+        "Saucony",
+        "Under Armour",
+        "Mizuno",
+        "Skechers",
+        "On Running"
+    ]
 
+    for brand in brands:
+        if name.startswith(brand.lower() + " "):
+            return brand
+
+    return "Інші бренди"
 @dp.callback_query(F.data == "catalog")
+async def choose_brand(callback: CallbackQuery):
+    await callback.answer()
+
+    try:
+        products = await load_catalog()
+        counts = {}
+
+        for product in products:
+            brand = get_brand(product)
+            counts[brand] = counts.get(brand, 0) + 1
+
+        kb = InlineKeyboardBuilder()
+
+        for brand in sorted(counts):
+            kb.button(
+                text=f"{brand} ({counts[brand]})",
+                callback_data=f"brand:{brand}"
+            )
+
+        kb.adjust(2)
+
+        kb.row(
+            InlineKeyboardBuilder().button(
+                text="👟 Усі кросівки",
+                callback_data="brand:all"
+            ).as_markup().inline_keyboard[0][0]
+        )
+
+        kb.row(
+            InlineKeyboardBuilder().button(
+                text="🏠 Головне меню",
+                callback_data="catalog_home"
+            ).as_markup().inline_keyboard[0][0]
+        )
+
+        await callback.message.answer(
+            "👟 КАТАЛОГ КРОСІВОК\n\n"
+            "Обери потрібний бренд:",
+            reply_markup=kb.as_markup()
+        )
+
+    except Exception:
+        logging.exception("Brand menu error")
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити каталог."
+        )
+@dp.callback_query(F.data.startswith("brand:"))
 @dp.callback_query(F.data.startswith("page:"))
 async def catalog(callback: CallbackQuery):
     from aiogram.types import InputMediaPhoto
@@ -74,18 +146,25 @@ async def catalog(callback: CallbackQuery):
     try:
         products = await load_catalog()
 
+        parts = callback.data.split(":")
+        brand = parts[1]
+        index = 0
+
+        if parts[0] == "page":
+            index = int(parts[2])
+
+        if brand != "all":
+            products = [
+                p for p in products
+                if get_brand(p) == brand
+            ]
+
         if not products:
             await callback.message.answer(
-                "Каталог поки порожній.",
+                "Товарів не знайдено.",
                 reply_markup=back_menu()
             )
             return
-
-        index = 0
-
-        if callback.data.startswith("page:"):
-            index = int(callback.data.split(":")[1])
-
         index = index % len(products)
         product = products[index]
 
@@ -108,18 +187,22 @@ async def catalog(callback: CallbackQuery):
 
         kb.button(
             text="⬅️ Назад",
-            callback_data=f"page:{index - 1}"
+            callback_data=f"page:{brand}:{index - 1}"
         )
         kb.button(
             text="Далі ➡️",
-            callback_data=f"page:{index + 1}"
+            callback_data=f"page:{brand}:{index + 1}"
+        )
+        kb.button(
+            text="🏷 Обрати бренд",
+            callback_data="catalog"
         )
         kb.button(
             text="🏠 Головне меню",
             callback_data="catalog_home"
         )
 
-        kb.adjust(2, 1)
+        kb.adjust(2, 1, 1)
 
         if pictures and callback.message.photo:
             await callback.message.edit_media(
