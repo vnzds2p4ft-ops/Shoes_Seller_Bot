@@ -12,6 +12,7 @@ _catalog_cache = None
 _cache_time = 0
 _cache_lock = asyncio.Lock()
 
+
 async def _fetch_catalog():
     if not FEED_URL:
         raise ValueError("FEED_URL is not configured")
@@ -26,7 +27,7 @@ async def _fetch_catalog():
     root = ET.fromstring(data)
     products = []
 
-        for item in root.findall(".//item"):
+    for item in root.findall(".//item"):
         sizes = []
 
         for param in item.findall("param"):
@@ -59,6 +60,7 @@ async def _fetch_catalog():
         }
 
         products.append(product)
+
     grouped = {}
 
     for p in products:
@@ -99,6 +101,7 @@ async def _fetch_catalog():
 
     return result
 
+
 async def load_catalog():
     global _catalog_cache, _cache_time
 
@@ -111,6 +114,8 @@ async def load_catalog():
         _cache_time = time.monotonic()
 
         return _catalog_cache
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     asyncio.run(load_catalog())
