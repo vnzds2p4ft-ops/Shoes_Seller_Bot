@@ -66,12 +66,30 @@ async def home(callback: CallbackQuery):
 @dp.callback_query(F.data == "catalog")
 async def catalog(callback: CallbackQuery):
     await callback.answer()
+
     await callback.message.edit_text(
-        "👟 КАТАЛОГ КРОСІВОК\n\n"
-        "Незабаром тут з'явиться наш асортимент, "
-        "фотографії, ціни та доступні розміри.",
-        reply_markup=back_menu()
+        "⏳ Завантажуємо каталог..."
     )
+
+    try:
+        products = await load_catalog()
+
+        await callback.message.edit_text(
+            "👟 КАТАЛОГ КРОСІВОК\n\n"
+            f"📦 Завантажено товарних позицій: {len(products)}\n\n"
+            "Каталог підключено!",
+            reply_markup=back_menu()
+        )
+
+    except Exception as e:
+        logging.error("Catalog error: %s", type(e).__name__)
+
+        await callback.message.edit_text(
+            "⚠️ Не вдалося завантажити каталог.\n"
+            "Спробуй трохи пізніше.",
+            reply_markup=back_menu()
+        )
+
 
 
 @dp.callback_query(F.data == "new")
