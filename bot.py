@@ -1,17 +1,23 @@
-
-import asyncio
 import os
 import logging
 
+from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
 from aiogram.types import Message, CallbackQuery
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from aiogram.webhook.aiohttp_server import (
+    SimpleRequestHandler,
+    setup_application,
+)
 
 logging.basicConfig(level=logging.INFO)
 
-TOKEN = os.getenv("BOT_TOKEN")
+TOKEN = os.environ["BOT_TOKEN"]
 MANAGER = os.getenv("MANAGER_USERNAME", "")
+BASE_URL = os.environ["RENDER_EXTERNAL_URL"]
+SECRET = os.environ["WEBHOOK_SECRET"]
+PORT = int(os.getenv("PORT", "10000"))
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -49,97 +55,123 @@ async def start(message: Message):
 @dp.callback_query(F.data == "home")
 async def home(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.answer(
-        "👟 SHOESSELLER\n\nОбирай, що тебе цікавить:",
+    await callback.message.edit_text(
+        "👟 SHOESSELLER\n\n"
+        "Обирай, що тебе цікавить:",
         reply_markup=main_menu()
     )
 
 
 @dp.callback_query(F.data == "catalog")
-async def catalog(callback: Callback):
+async def catalog(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.answer(
+    await callback.message.edit_text(
         "👟 КАТАЛОГ КРОСІВОК\n\n"
-        "Наш каталог скоро поповниться моделями.\n"
-        "Тут ти зможеш переглядати асортимент, "
-        "ціни та доступні розміри.",
+        "Незабаром тут з'явиться наш асортимент, "
+        "фотографії, ціни та доступні розміри.",
         reply_markup=back_menu()
     )
 
 
 @dp.callback_query(F.data == "new")
-async def new(callback: Callback):
+async def new(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.answer(
+    await callback.message.edit_text(
         "🔥 НОВИНКИ\n\n"
-        "У цьому розділі з'являтимуться найновіші "
+        "Тут з'являтимуться найновіші "
         "моделі SHOESSELLER.",
         reply_markup=back_menu()
     )
 
 
 @dp.callback_query(F.data == "search")
-async def search(callback: Callback):
+async def search(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.answer(
+    await callback.message.edit_text(
         "🔎 ПОШУК КРОСІВОК\n\n"
-        "Незабаром тут можна буде шукати моделі "
-        "за назвою або брендом.",
+        "Незабаром тут можна буде шукати "
+        "моделі за назвою або брендом.",
         reply_markup=back_menu()
     )
 
 
 @dp.callback_query(F.data == "sizes")
-async def sizes(callback: Callback):
+async def sizes(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.answer(
+    await callback.message.edit_text(
         "📦 НАЯВНІСТЬ РОЗМІРІВ\n\n"
-        "Ми додамо автоматичне оновлення залишків, "
-        "щоб ти бачив актуальні розміри.",
+        "Розділ актуальної наявності "
+        "незабаром буде доступний.",
         reply_markup=back_menu()
     )
 
 
 @dp.callback_query(F.data == "contact")
-async def contact(callback: Callback):
+async def contact(callback: CallbackQuery):
     await callback.answer()
 
+    kb = InlineKeyboardBuilder()
+
     if MANAGER:
-        kb = InlineKeyboardBuilder()
         kb.button(
             text="📩 Написати менеджеру",
             url=f"https://t.me/{MANAGER.lstrip('@')}"
         )
 
-        await callback.message.answer(
-            "📩 Зв'язок з менеджером\n\n"
-            "Якщо виникли питання щодо моделі, "
-            "розміру або замовлення — напиши нам.",
-            reply_markup=kb.as_markup()
-        )
-    else:
-        await callback.message.answer(
-            "📩 Зв'язок з менеджером\n\n"
-            "Контакт менеджера буде додано незабаром.",
-            reply_markup=back_menu()
-        )
+    kb.button(
+        text="↩️ Головне меню",
+        callback_data="home"
+    )
+    kb.adjust(1)
+
+    await callback.message.edit_text(
+        "📩 ЗВ'ЯЗОК З МЕНЕДЖЕРОМ\n\n"
+        "Маєш питання щодо моделі, розміру "
+        "або замовлення? Напиши нам!",
+        reply_markup=kb.as_markup()
+    )
 
 
 @dp.message()
 async def unknown(message: Message):
     await message.answer(
-        "Я поки не розумію це повідомлення 🤔\n\n"
-        "Скористайся кнопками меню SHOESSELLER.",
+        "Скористайся кнопками меню SHOESSELLER 👟",
         reply_markup=main_menu()
     )
 
 
-async def main():
-    if not TOKEN:
-        raise ValueError("BOT_TOKEN не налаштований!")
+async def on_startup(bot: Bot):
+    await bot.set_webhook(
+        url=f"{BASE_URL.rstrip('/')}/webhook",
+        secret_token=SECRET,
+        allowed_updates=dp.resolve_used_update_types()
+    )
 
-    await dp.start_polling(bot)
+
+async def health(request):
+    return web.Response(text="SHOESSELLER BOT is online")
+
+
+def main():
+    dp.startup.register(on_startup)
+
+    app = web.Application()
+    app.router.add_get("/", health)
+
+    SimpleRequestHandler(
+        dispatcher=dp,
+        bot=bot,
+        secret_token=SECRET
+    ).register(app, path="/webhook")
+
+    setup_application(app, dp, bot=bot)
+
+    web.run_app(
+        app,
+        host="0.0.0.0",
+        port=PORT
+    )
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
