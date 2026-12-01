@@ -52,19 +52,45 @@ async def load_catalog():
         }
 
         products.append(product)
-    for p in products[:15]:
-        logging.info(
-            "GROUP TEST: %s | group=%s | code=%s | sizes=%s | available=%s | qty=%s",
-            p["name"],
-            p["group_id"],
-            p["vendor_code"],
-            p["sizes"],
-            p["available"],
-            p["quantity"]
-        )
-    logging.info("Catalog loaded: %s items", len(products))
+    grouped = {}
 
-    return products
+    for p in products:
+        if p["available"].strip().lower() != "true":
+            continue
+
+        try:
+            if int(p["quantity"]) <= 0:
+                continue
+        except (ValueError, TypeError):
+            continue
+
+        key = (
+            p["group_id"] or p["id"] or p["vendor_code"] or p["name"],
+            p["price"]
+        )
+
+        if key not in grouped:
+            grouped[key] = p.copy()
+            grouped[key]["sizes"] = []
+
+            name = p["name"].strip()
+
+            for size in p["sizes"]:
+                if name.endswith(" " + size):
+                    name = name[:-len(size)].strip()
+                    break
+
+            grouped[key]["name"] = name
+
+        for size in p["sizes"]:
+            if size not in grouped[key]["sizes"]:
+                grouped[key]["sizes"].append(size)
+
+    result = list(grouped.values())
+
+    logging.info("Grouped catalog: %s models", len(result))
+
+    return result
 
 
 if __name__ == "__main__":
