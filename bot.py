@@ -5,7 +5,7 @@ from catalog import load_catalog
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, InputMediaPhoto
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.webhook.aiohttp_server import (
     SimpleRequestHandler,
@@ -23,6 +23,9 @@ PORT = int(os.getenv("PORT", "10000"))
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
+search_users = set()
+search_results = {}
+
 
 def main_menu():
     kb = InlineKeyboardBuilder()
@@ -39,28 +42,12 @@ def main_menu():
 
 def back_menu():
     kb = InlineKeyboardBuilder()
-    kb.button(text="↩️ Головне меню", callback_data="home")
+    kb.button(
+        text="↩️ Головне меню",
+        callback_data="catalog_home"
+    )
     return kb.as_markup()
 
-
-@dp.message(CommandStart())
-async def start(message: Message):
-    await message.answer(
-        "👟 Вітаємо у SHOESSELLER!\n\n"
-        "Твій стиль. Твій вибір.\n\n"
-        "Обирай потрібний розділ нижче:",
-        reply_markup=main_menu()
-    )
-
-
-@dp.callback_query(F.data == "home")
-async def home(callback: CallbackQuery):
-    await callback.answer()
-    await callback.message.edit_text(
-        "👟 SHOESSELLER\n\n"
-        "Обирай, що тебе цікавить:",
-        reply_markup=main_menu()
-    )
 
 def get_brand(product):
     name = product.get("name", "").strip().lower()
@@ -89,9 +76,96 @@ def get_brand(product):
             return brand
 
     return "Інші бренди"
+
+
+def size_sort_key(size):
+    try:
+        return (0, float(size.replace(",", ".")))
+    except (ValueError, TypeError):
+        return (1, size)
+
+
+async def show_menu(message, text, keyboard):
+    if message.photo:
+        await message.answer(
+            text,
+            reply_markup=keyboard
+        )
+    else:
+        await message.edit_text(
+            text,
+            reply_markup=keyboard
+        )
+
+
+async def show_product(message, product, caption, keyboard, edit=False):
+    pictures = product.get("pictures") or []
+
+    if pictures:
+        if edit and message.photo:
+            if message.caption == caption and message.reply_markup == keyboard:
+                return
+
+            await message.edit_media(
+                media=InputMediaPhoto(
+                    media=pictures[0],
+                    caption=caption
+                ),
+                reply_markup=keyboard
+            )
+        else:
+            await message.answer_photo(
+                photo=pictures[0],
+                caption=caption,
+                reply_markup=keyboard
+            )
+    else:
+        if edit and message.text:
+            if message.text == caption and message.reply_markup == keyboard:
+                return
+
+            await message.edit_text(
+                caption,
+                reply_markup=keyboard
+            )
+        else:
+            await message.answer(
+                caption,
+                reply_markup=keyboard
+            )
+
+
+@dp.message(CommandStart())
+async def start(message: Message):
+    search_users.discard(message.from_user.id)
+
+    await message.answer(
+        "👟 Вітаємо у SHOESSELLER!\n\n"
+        "Твій стиль. Твій вибір.\n\n"
+        "Обирай потрібний розділ нижче:",
+        reply_markup=main_menu()
+    )
+
+
+@dp.callback_query(F.data == "home")
+@dp.callback_query(F.data == "catalog_home")
+async def home(callback: CallbackQuery):
+    await callback.answer()
+
+    search_users.discard(callback.from_user.id)
+
+    await callback.message.answer(
+        "👟 SHOESSELLER\n\n"
+        "Обирай, що тебе цікавить:",
+        reply_markup=main_menu()
+    )
+
+
 @dp.callback_query(F.data == "catalog")
 async def choose_brand(callback: CallbackQuery):
     await callback.answer()
+
+    search_users.discard(callback.from_user.id)
 
     try:
         products = await load_catalog()
@@ -109,21 +183,22 @@ async def choose_brand(callback: CallbackQuery):
                 callback_data=f"brand:{brand}"
             )
 
-        kb.adjust(2)
-
-        kb.row(
-            InlineKeyboardBuilder().button(
-                text="👟 Усі кросівки",
-                callback_data="brand:all"
-            ).as_markup().inline_keyboard[0][0]
+        kb.button(
+            text=f"👟 Усі кросівки ({len(products)})",
+            callback_data="brand:all"
         )
 
-        kb.row(
-            InlineKeyboardBuilder().button(
-                text="🏠 Головне меню",
-                callback_data="catalog_home"
-            ).as_markup().inline_keyboard[0][0]
+        kb.button(
+            text="🏠 Головне меню",
+            callback_data="catalog_home"
         )
+
+        rows = [2] * (len(counts) // 2)
+
+        if len(counts) % 2:
+            rows.append(1)
+
+        kb.adjust(*(rows + [1, 1]))
 
         await callback.message.answer(
             "👟 КАТАЛОГ КРОСІВОК\n\n"
@@ -134,24 +209,44 @@ async def choose_brand(callback: CallbackQuery):
     except Exception:
         logging.exception("Brand menu error")
         await callback.message.answer(
-            "⚠️ Не вдалося завантажити каталог."
+            "⚠️ Не вдалося завантажити каталог.",
+            reply_markup=back_menu()
         )
+
+
 @dp.callback_query(F.data.startswith("brand:"))
 @dp.callback_query(F.data.startswith("page:"))
+@dp.callback_query(F.data.startswith("sizebrand:"))
+@dp.callback_query(F.data.startswith("sizepage:"))
 async def catalog(callback: CallbackQuery):
-    from aiogram.types import InputMediaPhoto
-
     await callback.answer()
 
     try:
         products = await load_catalog()
 
         parts = callback.data.split(":")
-        brand = parts[1]
+        action = parts[0]
+
+        selected_size = None
         index = 0
 
-        if parts[0] == "page":
-            index = int(parts[2])
+        if action in ("sizebrand", "sizepage"):
+            selected_size = parts[1]
+            brand = parts[2]
+
+            if action == "sizepage":
+                index = int(parts[3])
+
+            products = [
+                p for p in products
+                if selected_size in p.get("sizes", [])
+            ]
+
+        else:
+            brand = parts[1]
+
+            if action == "page":
+                index = int(parts[2])
 
         if brand != "all":
             products = [
@@ -165,100 +260,126 @@ async def catalog(callback: CallbackQuery):
                 reply_markup=back_menu()
             )
             return
+
         index = index % len(products)
         product = products[index]
 
         name = product.get("name") or "Кросівки"
         price = product.get("price") or "Уточнюйте"
-        sizes = ", ".join(
-            str(s) for s in (product.get("sizes") or [])
-        ) or "Уточнюйте"
 
-        pictures = product.get("pictures") or []
+        available_sizes = sorted(
+            product.get("sizes") or [],
+            key=size_sort_key
+        )
+
+        sizes_text = ", ".join(
+            str(s) for s in available_sizes
+        ) or "Уточнюйте"
 
         caption = (
             f"👟 {name}\n\n"
             f"💰 Ціна: {price} грн\n"
-            f"📏 Розміри: {sizes}\n\n"
-            f"📦 Товар {index + 1} із {len(products)}"
+            f"📏 Розміри: {sizes_text}\n"
+        )
+
+        if selected_size:
+            caption += (
+                f"✅ Обраний розмір: {selected_size}\n"
+            )
+
+        caption += (
+            f"\n📦 Товар {index + 1} із {len(products)}"
         )
 
         kb = InlineKeyboardBuilder()
 
-        kb.button(
-            text="⬅️ Назад",
-            callback_data=f"page:{brand}:{index - 1}"
-        )
-        kb.button(
-            text="Далі ➡️",
-            callback_data=f"page:{brand}:{index + 1}"
-        )
-        kb.button(
-            text="🏷 Обрати бренд",
-            callback_data="catalog"
-        )
-        kb.button(
-            text="🏠 Головне меню",
-            callback_data="catalog_home"
-        )
-
-        kb.adjust(2, 1, 1)
-
-        if pictures and callback.message.photo:
-            await callback.message.edit_media(
-                media=InputMediaPhoto(
-                    media=pictures[0],
-                    caption=caption
-                ),
-                reply_markup=kb.as_markup()
+        if selected_size:
+            kb.button(
+                text="⬅️ Назад",
+                callback_data=(
+                    f"sizepage:{selected_size}:"
+                    f"{brand}:{index - 1}"
+                )
             )
-        elif pictures:
-            await callback.message.answer_photo(
-                photo=pictures[0],
-                caption=caption,
-                reply_markup=kb.as_markup()
+
+            kb.button(
+                text="Далі ➡️",
+                callback_data=(
+                    f"sizepage:{selected_size}:"
+                    f"{brand}:{index + 1}"
+                )
             )
+
+            kb.button(
+                text="🏷 Обрати бренд",
+                callback_data=f"size:{selected_size}"
+            )
+
+            kb.button(
+                text="📏 Обрати інший розмір",
+                callback_data="sizes"
+            )
+
+            kb.button(
+                text="🏠 Головне меню",
+                callback_data="catalog_home"
+            )
+
+            kb.adjust(2, 1, 1, 1)
+
         else:
-            await callback.message.answer(
-                caption,
-                reply_markup=kb.as_markup()
+            kb.button(
+                text="⬅️ Назад",
+                callback_data=f"page:{brand}:{index - 1}"
             )
+
+            kb.button(
+                text="Далі ➡️",
+                callback_data=f"page:{brand}:{index + 1}"
+            )
+
+            kb.button(
+                text="🏷 Обрати бренд",
+                callback_data="catalog"
+            )
+
+            kb.button(
+                text="🏠 Головне меню",
+                callback_data="catalog_home"
+            )
+
+            kb.adjust(2, 1, 1)
+
+        await show_product(
+            callback.message,
+            product,
+            caption,
+            kb.as_markup(),
+            edit=True
+        )
 
     except Exception:
         logging.exception("Catalog error")
+
         await callback.message.answer(
             "⚠️ Не вдалося завантажити каталог.",
             reply_markup=back_menu()
         )
 
 
-@dp.callback_query(F.data == "catalog_home")
-async def catalog_home(callback: CallbackQuery):
-    await callback.answer()
-    await callback.message.answer(
-        "👟 SHOESSELLER\n\n"
-        "Обирай, що тебе цікавить:",
-        reply_markup=main_menu()
-    )
-
-
-
-
-
-
 @dp.callback_query(F.data == "new")
 async def new(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.edit_text(
+
+    search_users.discard(callback.from_user.id)
+
+    await show_menu(
+        callback.message,
         "🔥 НОВИНКИ\n\n"
         "Тут з'являтимуться найновіші "
         "моделі SHOESSELLER.",
-        reply_markup=back_menu()
+        back_menu()
     )
-
-
-search_users = set()
-search_results = {}
 
 
 @dp.callback_query(F.data == "search")
@@ -275,21 +396,133 @@ async def search(callback: CallbackQuery):
     )
 
 
-
 @dp.callback_query(F.data == "sizes")
 async def sizes(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.edit_text(
-        "📦 НАЯВНІСТЬ РОЗМІРІВ\n\n"
-        "Розділ актуальної наявності "
-        "незабаром буде доступний.",
-        reply_markup=back_menu()
-    )
+
+    search_users.discard(callback.from_user.id)
+
+    try:
+        products = await load_catalog()
+        available_sizes = set()
+
+        for product in products:
+            for size in product.get("sizes", []):
+                available_sizes.add(size)
+
+        available_sizes = sorted(
+            available_sizes,
+            key=size_sort_key
+        )
+
+        kb = InlineKeyboardBuilder()
+
+        for size in available_sizes:
+            kb.button(
+                text=size,
+                callback_data=f"size:{size}"
+            )
+
+        kb.button(
+            text="🏠 Головне меню",
+            callback_data="catalog_home"
+        )
+
+        rows = [4] * (len(available_sizes) // 4)
+
+        if len(available_sizes) % 4:
+            rows.append(len(available_sizes) % 4)
+
+        kb.adjust(*(rows + [1]))
+
+        await show_menu(
+            callback.message,
+            "📏 ОБЕРИ СВІЙ РОЗМІР\n\n"
+            "Показані лише доступні розміри.",
+            kb.as_markup()
+        )
+
+    except Exception:
+        logging.exception("Sizes menu error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити розміри.",
+            reply_markup=back_menu()
+        )
+
+
+@dp.callback_query(F.data.startswith("size:"))
+async def size_brands(callback: CallbackQuery):
+    await callback.answer()
+
+    try:
+        size = callback.data.split(":", 1)[1]
+
+        products = await load_catalog()
+
+        products = [
+            p for p in products
+            if size in p.get("sizes", [])
+        ]
+
+        counts = {}
+
+        for product in products:
+            brand = get_brand(product)
+            counts[brand] = counts.get(brand, 0) + 1
+
+        kb = InlineKeyboardBuilder()
+
+        for brand in sorted(counts):
+            kb.button(
+                text=f"{brand} ({counts[brand]})",
+                callback_data=f"sizebrand:{size}:{brand}"
+            )
+
+        kb.button(
+            text=f"👟 Усі кросівки ({len(products)})",
+            callback_data=f"sizebrand:{size}:all"
+        )
+
+        kb.button(
+            text="📏 Обрати інший розмір",
+            callback_data="sizes"
+        )
+
+        kb.button(
+            text="🏠 Головне меню",
+            callback_data="catalog_home"
+        )
+
+        rows = [2] * (len(counts) // 2)
+
+        if len(counts) % 2:
+            rows.append(1)
+
+        kb.adjust(*(rows + [1, 1, 1]))
+
+        await show_menu(
+            callback.message,
+            f"👟 РОЗМІР {size}\n\n"
+            f"Знайдено моделей: {len(products)}\n\n"
+            "Обери потрібний бренд:",
+            kb.as_markup()
+        )
+
+    except Exception:
+        logging.exception("Size brands error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити товари.",
+            reply_markup=back_menu()
+        )
 
 
 @dp.callback_query(F.data == "contact")
 async def contact(callback: CallbackQuery):
     await callback.answer()
+
+    search_users.discard(callback.from_user.id)
 
     kb = InlineKeyboardBuilder()
 
@@ -301,66 +534,74 @@ async def contact(callback: CallbackQuery):
 
     kb.button(
         text="↩️ Головне меню",
-        callback_data="home"
+        callback_data="catalog_home"
     )
+
     kb.adjust(1)
 
-    await callback.message.edit_text(
+    await show_menu(
+        callback.message,
         "📩 ЗВ'ЯЗОК З МЕНЕДЖЕРОМ\n\n"
         "Маєш питання щодо моделі, розміру "
         "або замовлення? Напиши нам!",
-        reply_markup=kb.as_markup()
+        kb.as_markup()
     )
 
-async def show_search(message, products, index=0):
+
+async def show_search(message, products, index=0, edit=False):
     index = index % len(products)
     product = products[index]
 
-    name = product.get("name", "")
-    price = product.get("price", "")
-    sizes = ", ".join(
-        str(s) for s in product.get("sizes", [])
-    ) or "Уточнюйте"
+    name = product.get("name") or "Кросівки"
+    price = product.get("price") or "Уточнюйте"
 
-    pictures = product.get("pictures") or []
+    available_sizes = sorted(
+        product.get("sizes") or [],
+        key=size_sort_key
+    )
+
+    sizes_text = ", ".join(
+        str(s) for s in available_sizes
+    ) or "Уточнюйте"
 
     caption = (
         f"👟 {name}\n\n"
         f"💰 Ціна: {price} грн\n"
-        f"📏 Розміри: {sizes}\n\n"
+        f"📏 Розміри: {sizes_text}\n\n"
         f"🔎 Результат {index + 1} із {len(products)}"
     )
 
     kb = InlineKeyboardBuilder()
+
     kb.button(
         text="⬅️ Назад",
         callback_data=f"searchpage:{index - 1}"
     )
+
     kb.button(
         text="Далі ➡️",
         callback_data=f"searchpage:{index + 1}"
     )
+
     kb.button(
         text="🔎 Новий пошук",
         callback_data="search"
     )
+
     kb.button(
         text="🏠 Головне меню",
         callback_data="catalog_home"
     )
+
     kb.adjust(2, 1, 1)
 
-    if pictures:
-        await message.answer_photo(
-            photo=pictures[0],
-            caption=caption,
-            reply_markup=kb.as_markup()
-        )
-    else:
-        await message.answer(
-            caption,
-            reply_markup=kb.as_markup()
-        )
+    await show_product(
+        message,
+        product,
+        caption,
+        kb.as_markup(),
+        edit=edit
+    )
 
 
 @dp.message(F.text, lambda m: m.from_user.id in search_users)
@@ -396,6 +637,7 @@ async def process_search(message: Message):
 
     except Exception:
         logging.exception("Search error")
+
         await message.answer(
             "⚠️ Не вдалося виконати пошук."
         )
@@ -415,13 +657,25 @@ async def search_page(callback: CallbackQuery):
 
     await callback.answer()
 
-    index = int(callback.data.split(":")[1])
+    try:
+        index = int(callback.data.split(":")[1])
 
-    await show_search(
-        callback.message,
-        products,
-        index
-    )
+        await show_search(
+            callback.message,
+            products,
+            index,
+            edit=True
+        )
+
+    except Exception:
+        logging.exception("Search page error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити товар.",
+            reply_markup=back_menu()
+        )
+
+
 @dp.message()
 async def unknown(message: Message):
     await message.answer(
@@ -439,7 +693,9 @@ async def on_startup(bot: Bot):
 
 
 async def health(request):
-    return web.Response(text="SHOESSELLER BOT is online")
+    return web.Response(
+        text="SHOESSELLER BOT is online"
+    )
 
 
 def main():
