@@ -58,7 +58,8 @@ async def _fetch_catalog():
             "sizes": sizes,
             "vendor_code": item.findtext("vendorCode", "")
         }
-
+        if len(products) < 5:
+            logging.info("CRM DESCRIPTION: %s", product["description"])
         products.append(product)
 
     grouped = {}
