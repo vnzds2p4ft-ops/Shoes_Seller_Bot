@@ -19,6 +19,12 @@ async def load_catalog():
             data = await response.read()
 
     root = ET.fromstring(data)
+
+    logging.info("XML root: %s", root.tag)
+    logging.info("XML size: %s bytes", len(data))
+    logging.info("XML tags: %s", sorted({el.tag for el in root.iter()})[:100])
+    logging.info("Offers found: %s", len(root.findall(".//offer")))
+
     products = []
 
     for offer in root.findall(".//offer"):
