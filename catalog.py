@@ -1,3 +1,4 @@
+
 import os
 import asyncio
 import logging
@@ -11,7 +12,7 @@ async def load_catalog():
     if not FEED_URL:
         raise ValueError("FEED_URL is not configured")
 
-    timeout = aiohttp.ClientTimeout(total=120)
+    timeout = aiohttp.ClientTimeout(total=60)
 
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.get(FEED_URL) as response:
@@ -19,43 +20,41 @@ async def load_catalog():
             data = await response.read()
 
     root = ET.fromstring(data)
-
-    logging.info("XML root: %s", root.tag)
-    logging.info("XML size: %s bytes", len(data))
-    logging.info("XML tags: %s", sorted({el.tag for el in root.iter()})[:100])
-    logging.info("Offers found: %s", len(root.findall(".//offer")))
-
     products = []
 
-    for offer in root.findall(".//offer"):
+    for item in root.findall(".//item"):
         sizes = []
 
-        for param in offer.findall("param"):
-            name = param.get("name", "").lower()
+        for param in item.findall("param"):
+            name = param.get("name", "").lower().strip()
 
             if name in ("розмір", "размер", "size"):
-                sizes.append(param.text or "")
+                if param.text:
+                    sizes.append(param.text.strip())
 
         product = {
-            "id": offer.get("id", ""),
-            "group_id": offer.get("group_id", ""),
-            "name": offer.findtext("name", ""),
-            "price": offer.findtext("price", ""),
-            "currency": offer.findtext("currencyId", "UAH"),
-            "available": offer.get("available", "").lower() == "true",
+            "id": item.get("id", "") or item.findtext("barcode", ""),
+            "group_id": item.get("group_id", ""),
+            "name": item.findtext("name", ""),
+            "price": item.findtext("priceuah", ""),
+            "currency": "UAH",
+            "available": item.findtext("available", ""),
+            "quantity": item.findtext("quantity_in_stock", "0"),
             "pictures": [
-                p.text for p in offer.findall("picture")
-                if p.text
+                p.text.strip()
+                for p in item.findall("image")
+                if p.text and p.text.strip()
             ],
-            "description": offer.findtext("description", ""),
-            "category_id": offer.findtext("categoryId", ""),
+            "description": item.findtext("description", ""),
+            "category_id": item.findtext("categoryId", ""),
             "sizes": sizes,
-            "vendor_code": offer.findtext("vendorCode", "")
+            "vendor_code": item.findtext("vendorCode", "")
         }
 
         products.append(product)
 
-    logging.info("Catalog loaded: %s offers", len(products))
+    logging.info("Catalog loaded: %s items", len(products))
+
     return products
 
 
