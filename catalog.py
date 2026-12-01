@@ -26,13 +26,15 @@ async def _fetch_catalog():
     root = ET.fromstring(data)
     products = []
 
-    for item in root.findall(".//item"):
+        for item in root.findall(".//item"):
         sizes = []
 
         for param in item.findall("param"):
             name = param.get("name", "").lower().strip()
-                if len(products) < 5:
-                    logging.info("CRM PARAM: %s | %s", param.attrib, param.text)
+
+            if len(products) < 5:
+                logging.info("CRM PARAM: %s | %s", param.attrib, param.text)
+
             if name in ("розмір", "размер", "size"):
                 if param.text:
                     sizes.append(param.text.strip())
