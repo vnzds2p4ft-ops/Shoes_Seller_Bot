@@ -63,30 +63,36 @@ async def home(callback: CallbackQuery):
     )
 
 
-@dp.callback_query(F.data == "catalog")
-async def catalog(callback: CallbackQuery):
-    await callback.answer()
 
-    await callback.message.edit_text(
-        "⏳ Завантажуємо каталог..."
-    )
+@dp.callback_query(F.data == "catalog")
+@dp.callback_query(F.data.startswith("page:"))
+async def catalog(callback: CallbackQuery):
+    from aiogram.types import InputMediaPhoto
+
+    await callback.answer()
 
     try:
         products = await load_catalog()
 
         if not products:
-            await callback.message.edit_text(
+            await callback.message.answer(
                 "Каталог поки порожній.",
                 reply_markup=back_menu()
             )
             return
 
-        product = products[0]
+        index = 0
+
+        if callback.data.startswith("page:"):
+            index = int(callback.data.split(":")[1])
+
+        index = index % len(products)
+        product = products[index]
 
         name = product.get("name") or "Кросівки"
         price = product.get("price") or "Уточнюйте"
         sizes = ", ".join(
-            str(s) for s in product.get("sizes", [])
+            str(s) for s in (product.get("sizes") or [])
         ) or "Уточнюйте"
 
         pictures = product.get("pictures") or []
@@ -95,28 +101,65 @@ async def catalog(callback: CallbackQuery):
             f"👟 {name}\n\n"
             f"💰 Ціна: {price} грн\n"
             f"📏 Розміри: {sizes}\n\n"
-            f"📦 Товар 1 із {len(products)}"
+            f"📦 Товар {index + 1} із {len(products)}"
         )
 
-        if pictures:
+        kb = InlineKeyboardBuilder()
+
+        kb.button(
+            text="⬅️ Назад",
+            callback_data=f"page:{index - 1}"
+        )
+        kb.button(
+            text="Далі ➡️",
+            callback_data=f"page:{index + 1}"
+        )
+        kb.button(
+            text="🏠 Головне меню",
+            callback_data="catalog_home"
+        )
+
+        kb.adjust(2, 1)
+
+        if pictures and callback.message.photo:
+            await callback.message.edit_media(
+                media=InputMediaPhoto(
+                    media=pictures[0],
+                    caption=caption
+                ),
+                reply_markup=kb.as_markup()
+            )
+        elif pictures:
             await callback.message.answer_photo(
                 photo=pictures[0],
-                caption=caption
+                caption=caption,
+                reply_markup=kb.as_markup()
             )
         else:
-            await callback.message.answer(caption)
-
-        await callback.message.edit_text(
-            "👟 КАТАЛОГ КРОСІВОК",
-            reply_markup=back_menu()
-        )
+            await callback.message.answer(
+                caption,
+                reply_markup=kb.as_markup()
+            )
 
     except Exception:
         logging.exception("Catalog error")
-        await callback.message.edit_text(
+        await callback.message.answer(
             "⚠️ Не вдалося завантажити каталог.",
             reply_markup=back_menu()
         )
+
+
+@dp.callback_query(F.data == "catalog_home")
+async def catalog_home(callback: CallbackQuery):
+    await callback.answer()
+    await callback.message.answer(
+        "👟 SHOESSELLER\n\n"
+        "Обирай, що тебе цікавить:",
+        reply_markup=main_menu()
+    )
+
+
+
 
 
 
