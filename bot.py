@@ -74,19 +74,47 @@ async def catalog(callback: CallbackQuery):
     try:
         products = await load_catalog()
 
+        if not products:
+            await callback.message.edit_text(
+                "Каталог поки порожній.",
+                reply_markup=back_menu()
+            )
+            return
+
+        product = products[0]
+
+        name = product.get("name") or "Кросівки"
+        price = product.get("price") or "Уточнюйте"
+        sizes = ", ".join(
+            str(s) for s in product.get("sizes", [])
+        ) or "Уточнюйте"
+
+        pictures = product.get("pictures") or []
+
+        caption = (
+            f"👟 {name}\n\n"
+            f"💰 Ціна: {price} грн\n"
+            f"📏 Розміри: {sizes}\n\n"
+            f"📦 Товар 1 із {len(products)}"
+        )
+
+        if pictures:
+            await callback.message.answer_photo(
+                photo=pictures[0],
+                caption=caption
+            )
+        else:
+            await callback.message.answer(caption)
+
         await callback.message.edit_text(
-            "👟 КАТАЛОГ КРОСІВОК\n\n"
-            f"📦 Завантажено товарних позицій: {len(products)}\n\n"
-            "Каталог підключено!",
+            "👟 КАТАЛОГ КРОСІВОК",
             reply_markup=back_menu()
         )
 
-    except Exception as e:
-        logging.error("Catalog error: %s", type(e).__name__)
-
+    except Exception:
+        logging.exception("Catalog error")
         await callback.message.edit_text(
-            "⚠️ Не вдалося завантажити каталог.\n"
-            "Спробуй трохи пізніше.",
+            "⚠️ Не вдалося завантажити каталог.",
             reply_markup=back_menu()
         )
 
