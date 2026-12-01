@@ -257,15 +257,23 @@ async def new(callback: CallbackQuery):
     )
 
 
+search_users = set()
+search_results = {}
+
+
 @dp.callback_query(F.data == "search")
 async def search(callback: CallbackQuery):
     await callback.answer()
-    await callback.message.edit_text(
+
+    search_users.add(callback.from_user.id)
+
+    await callback.message.answer(
         "🔎 ПОШУК КРОСІВОК\n\n"
-        "Незабаром тут можна буде шукати "
-        "моделі за назвою або брендом.",
+        "Введи назву моделі або бренду.\n\n"
+        "Наприклад: New Balance 9060",
         reply_markup=back_menu()
     )
+
 
 
 @dp.callback_query(F.data == "sizes")
@@ -304,7 +312,116 @@ async def contact(callback: CallbackQuery):
         reply_markup=kb.as_markup()
     )
 
+async def show_search(message, products, index=0):
+    index = index % len(products)
+    product = products[index]
 
+    name = product.get("name", "")
+    price = product.get("price", "")
+    sizes = ", ".join(
+        str(s) for s in product.get("sizes", [])
+    ) or "Уточнюйте"
+
+    pictures = product.get("pictures") or []
+
+    caption = (
+        f"👟 {name}\n\n"
+        f"💰 Ціна: {price} грн\n"
+        f"📏 Розміри: {sizes}\n\n"
+        f"🔎 Результат {index + 1} із {len(products)}"
+    )
+
+    kb = InlineKeyboardBuilder()
+    kb.button(
+        text="⬅️ Назад",
+        callback_data=f"searchpage:{index - 1}"
+    )
+    kb.button(
+        text="Далі ➡️",
+        callback_data=f"searchpage:{index + 1}"
+    )
+    kb.button(
+        text="🔎 Новий пошук",
+        callback_data="search"
+    )
+    kb.button(
+        text="🏠 Головне меню",
+        callback_data="catalog_home"
+    )
+    kb.adjust(2, 1, 1)
+
+    if pictures:
+        await message.answer_photo(
+            photo=pictures[0],
+            caption=caption,
+            reply_markup=kb.as_markup()
+        )
+    else:
+        await message.answer(
+            caption,
+            reply_markup=kb.as_markup()
+        )
+
+
+@dp.message(F.text, lambda m: m.from_user.id in search_users)
+async def process_search(message: Message):
+    user_id = message.from_user.id
+    query = message.text.strip().lower()
+
+    if not query:
+        return
+
+    try:
+        products = await load_catalog()
+
+        results = [
+            p for p in products
+            if all(
+                word in p.get("name", "").lower()
+                for word in query.split()
+            )
+        ]
+
+        if not results:
+            await message.answer(
+                "🔎 Нічого не знайдено.\n"
+                "Спробуй іншу назву моделі."
+            )
+            return
+
+        search_users.discard(user_id)
+        search_results[user_id] = results
+
+        await show_search(message, results)
+
+    except Exception:
+        logging.exception("Search error")
+        await message.answer(
+            "⚠️ Не вдалося виконати пошук."
+        )
+
+
+@dp.callback_query(F.data.startswith("searchpage:"))
+async def search_page(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    products = search_results.get(user_id, [])
+
+    if not products:
+        await callback.answer(
+            "Повтори пошук.",
+            show_alert=True
+        )
+        return
+
+    await callback.answer()
+
+    index = int(callback.data.split(":")[1])
+
+    await show_search(
+        callback.message,
+        products,
+        index
+    )
 @dp.message()
 async def unknown(message: Message):
     await message.answer(
