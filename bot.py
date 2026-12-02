@@ -1,5 +1,7 @@
 import os
+import re
 import logging
+from urllib.parse import quote
 from catalog import load_catalog
 
 from aiohttp import web
@@ -15,7 +17,7 @@ from aiogram.webhook.aiohttp_server import (
 logging.basicConfig(level=logging.INFO)
 
 TOKEN = os.environ["BOT_TOKEN"]
-MANAGER = os.getenv("MANAGER_USERNAME", "")
+MANAGER = os.getenv("MANAGER_USERNAME", "").strip().lstrip("@")
 BASE_URL = os.environ["RENDER_EXTERNAL_URL"]
 SECRET = os.environ["WEBHOOK_SECRET"]
 PORT = int(os.getenv("PORT", "10000"))
@@ -79,10 +81,124 @@ def get_brand(product):
 
 
 def size_sort_key(size):
+    size = str(size)
+
     try:
         return (0, float(size.replace(",", ".")))
     except (ValueError, TypeError):
         return (1, size)
+
+
+def get_article(product):
+    description = product.get("description") or ""
+
+    description = re.sub(
+        r"<[^>]+>",
+        " ",
+        description
+    )
+
+    match = re.search(
+        r"Артикул\s*:\s*([^\s<]+)",
+        description,
+        re.IGNORECASE
+    )
+
+    if match:
+        return match.group(1)
+
+    return product.get("vendor_code") or ""
+
+
+def manager_button(kb, product, selected_size=None):
+    if not MANAGER:
+        kb.button(
+            text="📩 Зв'язатися з менеджером",
+            callback_data="contact"
+        )
+        return
+
+    name = product.get("name") or "Кросівки"
+    article = get_article(product)
+
+    text = (
+        f"Добрий день! Цікавить модель {name}.\n"
+    )
+
+    if article:
+        text += f"Артикул: {article}.\n"
+
+    if selected_size:
+        text += f"Розмір: {selected_size}.\n"
+
+    text += (
+        "\nПідкажіть, будь ласка, розмірну "
+        "сітку та надішліть додаткові фото."
+    )
+
+    url = f"https://t.me/{MANAGER}?text={quote(text, safe='')}"
+
+    kb.button(
+        text="📩 Написати менеджеру",
+        url=url
+    )
+
+
+def product_caption(
+    product,
+    index,
+    total,
+    selected_size=None,
+    is_search=False
+):
+    name = product.get("name") or "Кросівки"
+    price = product.get("price") or ""
+    article = get_article(product)
+
+    available_sizes = sorted(
+        product.get("sizes") or [],
+        key=size_sort_key
+    )
+
+    sizes_text = ", ".join(
+        str(s) for s in available_sizes
+    ) or "Уточнюйте"
+
+    caption = f"👟 {name}\n\n"
+
+    if article:
+        caption += f"🏷 Артикул: {article}\n"
+
+    if price:
+        caption += f"💰 Ціна: {price} грн\n"
+    else:
+        caption += "💰 Ціна: уточнюйте\n"
+
+    caption += (
+        f"📏 Доступні розміри: {sizes_text}\n"
+    )
+
+    if selected_size:
+        caption += (
+            f"✅ Обраний розмір: {selected_size}\n"
+        )
+
+    caption += (
+        "\nℹ️ Розмірну сітку в сантиметрах "
+        "та додаткові фото уточнюйте "
+        "у менеджера.\n\n"
+    )
+
+    if is_search:
+        caption += (
+            f"🔎 Результат {index + 1} із {total}"
+        )
+    else:
+        caption += (
+            f"📦 Товар {index + 1} із {total}"
+        )
+
+    return caption
 
 
 async def show_menu(message, text, keyboard):
@@ -92,6 +208,9 @@ async def show_menu(message, text, keyboard):
             reply_markup=keyboard
         )
     else:
+        if message.text == text and message.reply_markup == keyboard:
+            return
+
         await message.edit_text(
             text,
             reply_markup=keyboard
@@ -264,31 +383,11 @@ async def catalog(callback: CallbackQuery):
         index = index % len(products)
         product = products[index]
 
-        name = product.get("name") or "Кросівки"
-        price = product.get("price") or "Уточнюйте"
-
-        available_sizes = sorted(
-            product.get("sizes") or [],
-            key=size_sort_key
-        )
-
-        sizes_text = ", ".join(
-            str(s) for s in available_sizes
-        ) or "Уточнюйте"
-
-        caption = (
-            f"👟 {name}\n\n"
-            f"💰 Ціна: {price} грн\n"
-            f"📏 Розміри: {sizes_text}\n"
-        )
-
-        if selected_size:
-            caption += (
-                f"✅ Обраний розмір: {selected_size}\n"
-            )
-
-        caption += (
-            f"\n📦 Товар {index + 1} із {len(products)}"
+        caption = product_caption(
+            product,
+            index,
+            len(products),
+            selected_size=selected_size
         )
 
         kb = InlineKeyboardBuilder()
@@ -310,6 +409,12 @@ async def catalog(callback: CallbackQuery):
                 )
             )
 
+            manager_button(
+                kb,
+                product,
+                selected_size
+            )
+
             kb.button(
                 text="🏷 Обрати бренд",
                 callback_data=f"size:{selected_size}"
@@ -325,7 +430,7 @@ async def catalog(callback: CallbackQuery):
                 callback_data="catalog_home"
             )
 
-            kb.adjust(2, 1, 1, 1)
+            kb.adjust(2, 1, 1, 1, 1)
 
         else:
             kb.button(
@@ -338,6 +443,8 @@ async def catalog(callback: CallbackQuery):
                 callback_data=f"page:{brand}:{index + 1}"
             )
 
+            manager_button(kb, product)
+
             kb.button(
                 text="🏷 Обрати бренд",
                 callback_data="catalog"
@@ -348,7 +455,7 @@ async def catalog(callback: CallbackQuery):
                 callback_data="catalog_home"
             )
 
-            kb.adjust(2, 1, 1)
+            kb.adjust(2, 1, 1, 1)
 
         await show_product(
             callback.message,
@@ -529,7 +636,7 @@ async def contact(callback: CallbackQuery):
     if MANAGER:
         kb.button(
             text="📩 Написати менеджеру",
-            url=f"https://t.me/{MANAGER.lstrip('@')}"
+            url=f"https://t.me/{MANAGER}"
         )
 
     kb.button(
@@ -552,23 +659,11 @@ async def show_search(message, products, index=0, edit=False):
     index = index % len(products)
     product = products[index]
 
-    name = product.get("name") or "Кросівки"
-    price = product.get("price") or "Уточнюйте"
-
-    available_sizes = sorted(
-        product.get("sizes") or [],
-        key=size_sort_key
-    )
-
-    sizes_text = ", ".join(
-        str(s) for s in available_sizes
-    ) or "Уточнюйте"
-
-    caption = (
-        f"👟 {name}\n\n"
-        f"💰 Ціна: {price} грн\n"
-        f"📏 Розміри: {sizes_text}\n\n"
-        f"🔎 Результат {index + 1} із {len(products)}"
+    caption = product_caption(
+        product,
+        index,
+        len(products),
+        is_search=True
     )
 
     kb = InlineKeyboardBuilder()
@@ -583,6 +678,8 @@ async def show_search(message, products, index=0, edit=False):
         callback_data=f"searchpage:{index + 1}"
     )
 
+    manager_button(kb, product)
+
     kb.button(
         text="🔎 Новий пошук",
         callback_data="search"
@@ -593,7 +690,7 @@ async def show_search(message, products, index=0, edit=False):
         callback_data="catalog_home"
     )
 
-    kb.adjust(2, 1, 1)
+    kb.adjust(2, 1, 1, 1)
 
     await show_product(
         message,
@@ -618,7 +715,9 @@ async def process_search(message: Message):
         results = [
             p for p in products
             if all(
-                word in p.get("name", "").lower()
+                word in (
+                    p.get("name", "") + " " + get_article(p)
+                ).lower()
                 for word in query.split()
             )
         ]
