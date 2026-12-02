@@ -216,6 +216,11 @@ def draft_keyboard(draft_id):
         callback_data="ap:broadcast"
     )
 
+    kb.button(
+        text="❌ Скасувати чернетку",
+        callback_data=f"bb:discard:{draft_id}"
+    )
+    
     kb.adjust(1)
 
     return kb.as_markup()
@@ -546,4 +551,89 @@ async def audience_placeholder(callback):
         "🚧 Вибір аудиторії у розробці.",
         show_alert=True
     )
+
+
+@router.callback_query(
+    F.data.startswith("bb:discard:")
+)
+async def discard_draft(callback):
+
+    if not await check_admin(callback):
+        return
+
+    draft_id = int(
+        callback.data.split(":")[-1]
+    )
+
+    try:
+
+        url, headers = get_config()
+
+        timeout = aiohttp.ClientTimeout(
+            total=30
+        )
+
+        async with aiohttp.ClientSession(
+            timeout=timeout,
+            headers=headers
+        ) as session:
+
+            async with session.patch(
+                url,
+                params={
+                    "id": f"eq.{draft_id}",
+                    "admin_id": (
+                        f"eq.{callback.from_user.id}"
+                    ),
+                    "status": "eq.draft"
+                },
+                json={
+                    "status": "cancelled"
+                }
+            ) as response:
+
+                response.raise_for_status()
+
+                result = await response.json()
+
+        if not result:
+
+            await callback.answer(
+                "⚠️ Чернетка недоступна "
+                "або вже скасована.",
+                show_alert=True
+            )
+
+            return
+
+        await callback.answer(
+            "✅ Чернетку скасовано."
+        )
+
+        kb = InlineKeyboardBuilder()
+
+        kb.button(
+            text="📢 До розсилок",
+            callback_data="ap:broadcast"
+        )
+
+        kb.adjust(1)
+
+        await callback.message.edit_text(
+            f"❌ Чернетку №{draft_id} скасовано.\n\n"
+            "Розсилку не буде відправлено.",
+            reply_markup=kb.as_markup()
+        )
+
+    except Exception:
+
+        logging.exception(
+            "Broadcast cancellation error"
+        )
+
+        await callback.answer(
+            "⚠️ Не вдалося скасувати чернетку.",
+            show_alert=True
+        )
+
 
