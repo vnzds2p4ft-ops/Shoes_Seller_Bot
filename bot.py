@@ -13,6 +13,7 @@ from checkout import router as checkout_router, order_button
 from my_orders import router as my_orders_router
 from user_middleware import UserMiddleware
 from admin_panel import router as admin_panel_router, open_admin
+from admin_search import find_order, find_user
 from aiogram.filters import Command
 
 from favorites import (
@@ -47,7 +48,10 @@ dp = Dispatcher()
 dp.include_router(checkout_router)
 dp.include_router(my_orders_router)
 dp.include_router(admin_panel_router)
+
 dp.message.register(open_admin, Command("admin"))
+dp.message.register(find_order, Command("findorder"))
+dp.message.register(find_user, Command("finduser"))
 
 user_middleware = UserMiddleware()
 
