@@ -189,3 +189,57 @@ async def save_admin_messages(
             result = await response.json()
 
             return result[0] if result else None
+
+
+async def get_user_orders(
+    user_id,
+    category="all",
+    limit=10,
+    offset=0
+):
+    url, headers = get_config()
+
+    params = {
+        "user_id": f"eq.{int(user_id)}",
+        "select": (
+            "id,product_name,article,"
+            "photo_url,price,size,status,"
+            "created_at,payment_method"
+        ),
+        "order": "created_at.desc,id.desc",
+        "limit": str(max(1, min(int(limit), 50))),
+        "offset": str(max(0, int(offset)))
+    }
+
+    if category == "active":
+        params["status"] = (
+            "in.(new,accepted,shipped)"
+        )
+
+    elif category == "finished":
+        params["status"] = (
+            "in.(completed,cancelled)"
+        )
+
+    elif category != "all":
+        raise ValueError(
+            "Invalid order category"
+        )
+
+    timeout = aiohttp.ClientTimeout(
+        total=30
+    )
+
+    async with aiohttp.ClientSession(
+        timeout=timeout,
+        headers=headers
+    ) as session:
+
+        async with session.get(
+            url,
+            params=params
+        ) as response:
+
+            response.raise_for_status()
+
+            return await response.json()
