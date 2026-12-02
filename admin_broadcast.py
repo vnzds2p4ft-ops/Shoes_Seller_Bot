@@ -51,7 +51,7 @@ async def check_admin(callback):
     return True
 
 
-async def get_broadcast_statistics():
+async def get_broadcast_statistics(admin_id):
 
     users = await fetch_rows(
         "bot_users",
@@ -65,7 +65,7 @@ async def get_broadcast_statistics():
 
     broadcasts = await fetch_rows(
         "broadcasts",
-        "id,status",
+        "id,status,admin_id",
         "id.desc"
     )
 
@@ -87,6 +87,7 @@ async def get_broadcast_statistics():
     drafts = [
         item for item in broadcasts
         if item["status"] == "draft"
+        and int(item["admin_id"]) == admin_id
     ]
 
     completed = [
