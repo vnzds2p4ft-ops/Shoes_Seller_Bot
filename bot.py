@@ -10,6 +10,7 @@ from urllib.parse import quote
 from catalog import load_catalog
 from new_products import sync_new_products, product_key
 from checkout import router as checkout_router, order_button
+from my_orders import router as my_orders_router
 
 from favorites import (
     get_favorites,
@@ -41,6 +42,7 @@ PORT = int(os.getenv("PORT", "10000"))
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 dp.include_router(checkout_router)
+dp.include_router(my_orders_router)
 
 search_users = set()
 search_results = {}
@@ -121,7 +123,12 @@ def main_menu():
         text="❤️ Обране",
         callback_data="favorites"
     )
-
+    
+    kb.button(
+        text="📦 Мої замовлення",
+        callback_data="my_orders"
+    )
+    
     kb.button(
         text="📩 Зв'язатися з менеджером",
         callback_data="contact"
