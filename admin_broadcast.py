@@ -8,9 +8,11 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.exceptions import TelegramBadRequest
 
 from admin_stats import fetch_rows
+from broadcast_builder import router as broadcast_builder_router
 
 
 router = Router()
+router.include_router(broadcast_builder_router)
 
 
 ADMIN_IDS = {
@@ -242,7 +244,6 @@ async def open_broadcasts(callback: CallbackQuery):
 
 @router.callback_query(
     F.data.in_({
-        "ab:create",
         "ab:drafts",
         "ab:history"
     })
