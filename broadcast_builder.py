@@ -539,18 +539,7 @@ async def cancel_creation(callback):
     )
 
 
-@router.callback_query(
-    F.data.startswith("bb:audience:")
-)
-async def audience_placeholder(callback):
 
-    if not await check_admin(callback):
-        return
-
-    await callback.answer(
-        "🚧 Вибір аудиторії у розробці.",
-        show_alert=True
-    )
 
 
 @router.callback_query(
