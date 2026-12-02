@@ -198,7 +198,11 @@ async def safe_edit(message, text, keyboard):
 
     except TelegramBadRequest as error:
 
-        if "message is not modified" not in str(error).lower():
+        if (
+            "message is not modified"
+            not in str(error).lower()
+        ):
+
             raise
 
 
@@ -217,7 +221,9 @@ async def open_broadcasts(callback: CallbackQuery):
 
     try:
 
-        stats = await get_broadcast_statistics()
+        stats = await get_broadcast_statistics(
+            callback.from_user.id
+        )
 
         await safe_edit(
             callback.message,
@@ -253,10 +259,7 @@ async def open_broadcasts(callback: CallbackQuery):
 
 
 @router.callback_query(
-    F.data.in_({
-        "ab:drafts",
-        "ab:history"
-    })
+    F.data == "ab:history"
 )
 async def broadcast_placeholder(
     callback: CallbackQuery
@@ -269,4 +272,3 @@ async def broadcast_placeholder(
         "🚧 Розділ у розробці.",
         show_alert=True
     )
-
