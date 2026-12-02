@@ -15,11 +15,13 @@ from admin_stats import (
 )
 
 from admin_orders import router as admin_orders_router
+from admin_users import router as admin_users_router
 
 
 router = Router()
 
 router.include_router(admin_orders_router)
+router.include_router(admin_users_router)
 
 
 ADMIN_IDS = {
@@ -271,7 +273,6 @@ async def admin_statistics(
 
 @router.callback_query(
     F.data.in_({
-        "ap:users",
         "ap:search",
         "ap:broadcast"
     })
