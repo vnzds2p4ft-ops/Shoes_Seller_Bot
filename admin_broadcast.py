@@ -13,6 +13,7 @@ from broadcast_audience import router as broadcast_audience_router
 from broadcast_preview import router as broadcast_preview_router
 from broadcast_editor import router as broadcast_editor_router
 from broadcast_drafts import router as broadcast_drafts_router
+from broadcast_sender import router as broadcast_sender_router
 
 
 router = Router()
@@ -22,6 +23,7 @@ router.include_router(broadcast_audience_router)
 router.include_router(broadcast_preview_router)
 router.include_router(broadcast_editor_router)
 router.include_router(broadcast_drafts_router)
+router.include_router(broadcast_sender_router)
 
 
 ADMIN_IDS = {
