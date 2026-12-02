@@ -17,6 +17,7 @@ from admin_stats import (
 from admin_orders import router as admin_orders_router
 from admin_users import router as admin_users_router
 from admin_search import router as admin_search_router
+from admin_broadcast import router as admin_broadcast_router
 
 
 router = Router()
@@ -24,6 +25,7 @@ router = Router()
 router.include_router(admin_orders_router)
 router.include_router(admin_users_router)
 router.include_router(admin_search_router)
+router.include_router(admin_broadcast_router)
 
 
 ADMIN_IDS = {
@@ -273,16 +275,3 @@ async def admin_statistics(
         )
 
 
-@router.callback_query(
-    F.data == "ap:broadcast"
-)
-async def admin_section(
-    callback: CallbackQuery
-):
-    if not await check_admin(callback):
-        return
-
-    await callback.answer(
-        "🚧 Розділ у розробці.",
-        show_alert=True
-    )
