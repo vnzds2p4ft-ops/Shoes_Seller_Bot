@@ -5,6 +5,7 @@ import logging
 from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.types import Message, CallbackQuery
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from admin_stats import (
@@ -89,7 +90,7 @@ def stats_keyboard(period="all"):
 
     kb.button(
         text="🔄 Оновити статистику",
-        callback_data=f"ap:stats:{period}"
+        callback_data=f"ap:refresh:{period}"
     )
 
     kb.button(
@@ -118,6 +119,27 @@ async def check_admin(callback):
     return True
 
 
+async def safe_edit(message, text, keyboard):
+    try:
+        await message.edit_text(
+            text,
+            reply_markup=keyboard
+        )
+
+    except TelegramBadRequest as error:
+        if "message is not modified" not in str(error).lower():
+            raise
+
+
+async def safe_answer(callback, text=None):
+    try:
+        await callback.answer(text=text)
+
+    except TelegramBadRequest as error:
+        if "query is too old" not in str(error).lower():
+            raise
+
+
 @router.message(Command("admin"))
 async def open_admin(message: Message):
     if message.chat.type != "private":
@@ -143,20 +165,12 @@ async def admin_home(callback: CallbackQuery):
     if not await check_admin(callback):
         return
 
-    await callback.answer()
+    await safe_answer(callback)
 
-    text = admin_text()
-    keyboard = admin_menu()
-
-    if (
-        callback.message.text == text
-        and callback.message.reply_markup == keyboard
-    ):
-        return
-
-    await callback.message.edit_text(
-        text,
-        reply_markup=keyboard
+    await safe_edit(
+        callback.message,
+        admin_text(),
+        admin_menu()
     )
 
 
@@ -164,13 +178,14 @@ async def admin_home(callback: CallbackQuery):
 @router.callback_query(
     F.data.startswith("ap:stats:")
 )
+@router.callback_query(
+    F.data.startswith("ap:refresh:")
+)
 async def admin_statistics(
     callback: CallbackQuery
 ):
     if not await check_admin(callback):
         return
-
-    await callback.answer()
 
     parts = callback.data.split(":")
 
@@ -183,6 +198,10 @@ async def admin_statistics(
     if period not in PERIODS:
         period = "all"
 
+    refreshing = callback.data.startswith(
+        "ap:refresh:"
+    )
+
     try:
         stats = await get_statistics(period)
 
@@ -190,20 +209,28 @@ async def admin_statistics(
 
         keyboard = stats_keyboard(period)
 
-        if (
-            callback.message.text == text
-            and callback.message.reply_markup == keyboard
-        ):
-            return
-
-        await callback.message.edit_text(
+        await safe_edit(
+            callback.message,
             text,
-            reply_markup=keyboard
+            keyboard
         )
+
+        if refreshing:
+            await safe_answer(
+                callback,
+                "✅ Статистику оновлено"
+            )
+        else:
+            await safe_answer(callback)
 
     except Exception:
         logging.exception(
             "Admin statistics error"
+        )
+
+        await safe_answer(
+            callback,
+            "⚠️ Помилка завантаження"
         )
 
         await callback.message.answer(
