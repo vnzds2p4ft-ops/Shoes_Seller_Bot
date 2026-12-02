@@ -14,6 +14,7 @@ from broadcast_preview import router as broadcast_preview_router
 from broadcast_editor import router as broadcast_editor_router
 from broadcast_drafts import router as broadcast_drafts_router
 from broadcast_sender import router as broadcast_sender_router
+from broadcast_history import router as broadcast_history_router
 
 
 router = Router()
@@ -24,6 +25,7 @@ router.include_router(broadcast_preview_router)
 router.include_router(broadcast_editor_router)
 router.include_router(broadcast_drafts_router)
 router.include_router(broadcast_sender_router)
+router.include_router(broadcast_history_router)
 
 
 ADMIN_IDS = {
@@ -258,19 +260,3 @@ async def open_broadcasts(callback: CallbackQuery):
             "інформацію про розсилки.",
             reply_markup=kb.as_markup()
         )
-
-
-@router.callback_query(
-    F.data == "ab:history"
-)
-async def broadcast_placeholder(
-    callback: CallbackQuery
-):
-
-    if not await check_admin(callback):
-        return
-
-    await callback.answer(
-        "🚧 Розділ у розробці.",
-        show_alert=True
-    )
