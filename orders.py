@@ -14,21 +14,42 @@ if SUPABASE_URL.endswith("/rest/v1"):
     SUPABASE_URL = SUPABASE_URL[:-8]
 
 
-async def create_order(order):
+ORDER_STATUSES = {
+    "new": "🆕 Нове",
+    "accepted": "🟡 Прийнято",
+    "shipped": "📦 Відправлено",
+    "completed": "✅ Виконано",
+    "cancelled": "❌ Скасовано"
+}
+
+STATUS_TRANSITIONS = {
+    "new": {"accepted", "cancelled"},
+    "accepted": {"shipped", "cancelled"},
+    "shipped": {"completed"},
+    "completed": set(),
+    "cancelled": set()
+}
+
+
+def get_config():
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise RuntimeError(
             "Supabase is not configured"
         )
 
-    url = (
-        f"{SUPABASE_URL}/rest/v1/orders"
-    )
+    url = f"{SUPABASE_URL}/rest/v1/orders"
 
     headers = {
         "apikey": SUPABASE_KEY,
         "Content-Type": "application/json",
         "Prefer": "return=representation"
     }
+
+    return url, headers
+
+
+async def create_order(order):
+    url, headers = get_config()
 
     timeout = aiohttp.ClientTimeout(
         total=30
@@ -55,3 +76,84 @@ async def create_order(order):
                 )
 
             return result[0]["id"]
+
+
+async def get_order(order_id):
+    url, headers = get_config()
+
+    timeout = aiohttp.ClientTimeout(
+        total=30
+    )
+
+    async with aiohttp.ClientSession(
+        timeout=timeout,
+        headers=headers
+    ) as session:
+
+        async with session.get(
+            url,
+            params={
+                "id": f"eq.{int(order_id)}",
+                "select": "*",
+                "limit": "1"
+            }
+        ) as response:
+
+            response.raise_for_status()
+
+            result = await response.json()
+
+            return result[0] if result else None
+
+
+async def update_order_status(
+    order_id,
+    status
+):
+    if status not in ORDER_STATUSES:
+        raise ValueError(
+            "Invalid order status"
+        )
+
+    order = await get_order(order_id)
+
+    if not order:
+        return None
+
+    current_status = order["status"]
+
+    allowed = STATUS_TRANSITIONS.get(
+        current_status,
+        set()
+    )
+
+    if status not in allowed:
+        return None
+
+    url, headers = get_config()
+
+    timeout = aiohttp.ClientTimeout(
+        total=30
+    )
+
+    async with aiohttp.ClientSession(
+        timeout=timeout,
+        headers=headers
+    ) as session:
+
+        async with session.patch(
+            url,
+            params={
+                "id": f"eq.{int(order_id)}",
+                "status": f"eq.{current_status}"
+            },
+            json={
+                "status": status
+            }
+        ) as response:
+
+            response.raise_for_status()
+
+            result = await response.json()
+
+            return result[0] if result else None
