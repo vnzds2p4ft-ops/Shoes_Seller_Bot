@@ -157,3 +157,35 @@ async def update_order_status(
             result = await response.json()
 
             return result[0] if result else None
+
+
+async def save_admin_messages(
+    order_id,
+    messages
+):
+    url, headers = get_config()
+
+    timeout = aiohttp.ClientTimeout(
+        total=30
+    )
+
+    async with aiohttp.ClientSession(
+        timeout=timeout,
+        headers=headers
+    ) as session:
+
+        async with session.patch(
+            url,
+            params={
+                "id": f"eq.{int(order_id)}"
+            },
+            json={
+                "admin_messages": messages
+            }
+        ) as response:
+
+            response.raise_for_status()
+
+            result = await response.json()
+
+            return result[0] if result else None
