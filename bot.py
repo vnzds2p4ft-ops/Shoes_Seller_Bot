@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from catalog import load_catalog
 from new_products import sync_new_products, product_key
+from checkout import router as checkout_router, order_button
 
 from favorites import (
     get_favorites,
@@ -19,7 +20,8 @@ from favorites import (
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandStart, StateFilter
+from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Message, CallbackQuery, InputMediaPhoto
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -38,6 +40,7 @@ PORT = int(os.getenv("PORT", "10000"))
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
+dp.include_router(checkout_router)
 
 search_users = set()
 search_results = {}
@@ -206,6 +209,8 @@ def short_key(key):
 
 
 def manager_button(kb, product, selected_size=None):
+    order_button(kb, product)
+
     if not MANAGER:
         kb.button(
             text="📩 Зв'язатися з менеджером",
@@ -406,7 +411,8 @@ async def show_product(
 
 
 @dp.message(CommandStart())
-async def start(message: Message):
+async def start(message: Message, state: FSMContext):
+    await state.clear()
     search_users.discard(message.from_user.id)
 
     await message.answer(
@@ -419,7 +425,8 @@ async def start(message: Message):
 
 @dp.callback_query(F.data == "home")
 @dp.callback_query(F.data == "catalog_home")
-async def home(callback: CallbackQuery):
+async def home(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
     await safe_answer(callback)
 
     search_users.discard(callback.from_user.id)
@@ -1294,7 +1301,7 @@ async def show_search(
     )
 
 
-@dp.message(F.text, lambda m: m.from_user.id in search_users)
+@dp.message(StateFilter(None), F.text, ~F.text.startswith("/"), lambda m: m.from_user.id in search_users)
 async def process_search(message: Message):
     user_id = message.from_user.id
     query = message.text.strip().lower()
@@ -1374,7 +1381,7 @@ async def search_page(callback: CallbackQuery):
         )
 
 
-@dp.message()
+@dp.message(StateFilter(None), ~F.text.startswith("/cancel"))
 async def unknown(message: Message):
     await message.answer(
         "Скористайся кнопками меню SHOESSELLER 👟",
