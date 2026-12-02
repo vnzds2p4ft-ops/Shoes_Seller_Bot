@@ -14,8 +14,13 @@ from admin_stats import (
     PERIODS
 )
 
+from admin_orders import router as admin_orders_router
+
 
 router = Router()
+
+router.include_router(admin_orders_router)
+
 
 ADMIN_IDS = {
     int(value.strip())
@@ -120,6 +125,27 @@ async def check_admin(callback):
 
 
 async def safe_edit(message, text, keyboard):
+
+    if message.photo:
+
+        await message.answer(
+            text,
+            reply_markup=keyboard
+        )
+
+        try:
+            await message.edit_reply_markup(
+                reply_markup=None
+            )
+
+        except TelegramBadRequest as error:
+            if "message is not modified" not in str(error).lower():
+                logging.warning(
+                    "Old admin keyboard removal failed"
+                )
+
+        return
+
     try:
         await message.edit_text(
             text,
@@ -133,7 +159,9 @@ async def safe_edit(message, text, keyboard):
 
 async def safe_answer(callback, text=None):
     try:
-        await callback.answer(text=text)
+        await callback.answer(
+            text=text
+        )
 
     except TelegramBadRequest as error:
         if "query is too old" not in str(error).lower():
@@ -243,10 +271,6 @@ async def admin_statistics(
 
 @router.callback_query(
     F.data.in_({
-        "ap:new",
-        "ap:active",
-        "ap:completed",
-        "ap:cancelled",
         "ap:users",
         "ap:search",
         "ap:broadcast"
