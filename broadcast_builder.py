@@ -202,14 +202,34 @@ def cancel_keyboard():
     return kb.as_markup()
 
 
+
 def draft_keyboard(draft_id):
 
     kb = InlineKeyboardBuilder()
 
     kb.button(
+        text="👁 Передперегляд розсилки",
+        callback_data=f"bp:open:{draft_id}"
+    )
+
+    kb.button(
         text="👥 Обрати аудиторію",
         callback_data=f"bb:audience:{draft_id}"
     )
+
+    kb.button(
+        text="💾 Зберегти та вийти",
+        callback_data="ap:broadcast"
+    )
+
+    kb.button(
+        text="❌ Скасувати чернетку",
+        callback_data=f"bb:discard:{draft_id}"
+    )
+
+    kb.adjust(1)
+
+    return kb.as_markup()
 
     kb.button(
         text="💾 Зберегти та вийти",
