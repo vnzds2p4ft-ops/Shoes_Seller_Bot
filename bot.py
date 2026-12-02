@@ -11,6 +11,7 @@ from catalog import load_catalog
 from new_products import sync_new_products, product_key
 from checkout import router as checkout_router, order_button
 from my_orders import router as my_orders_router
+from user_middleware import UserMiddleware
 
 from favorites import (
     get_favorites,
@@ -43,6 +44,11 @@ bot = Bot(token=TOKEN)
 dp = Dispatcher()
 dp.include_router(checkout_router)
 dp.include_router(my_orders_router)
+
+user_middleware = UserMiddleware()
+
+dp.message.outer_middleware(user_middleware)
+dp.callback_query.outer_middleware(user_middleware)
 
 search_users = set()
 search_results = {}
