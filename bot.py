@@ -2,14 +2,25 @@ import os
 import re
 import asyncio
 import logging
+import hashlib
+
 from contextlib import suppress
 from urllib.parse import quote
+
 from catalog import load_catalog
-from new_products import sync_new_products
+from new_products import sync_new_products, product_key
+
+from favorites import (
+    get_favorites,
+    is_favorite,
+    add_favorite,
+    remove_favorite,
+)
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Message, CallbackQuery, InputMediaPhoto
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.webhook.aiohttp_server import (
@@ -35,6 +46,18 @@ new_products_cache = []
 new_products_ready = False
 new_products_task = None
 new_products_lock = asyncio.Lock()
+
+
+async def safe_answer(callback, text=None, show_alert=False):
+    try:
+        await callback.answer(
+            text=text,
+            show_alert=show_alert
+        )
+
+    except TelegramBadRequest as error:
+        if "query is too old" not in str(error).lower():
+            raise
 
 
 async def refresh_new_products():
@@ -71,13 +94,38 @@ async def new_products_worker():
 def main_menu():
     kb = InlineKeyboardBuilder()
 
-    kb.button(text="👟 Каталог кросівок", callback_data="catalog")
-    kb.button(text="🔥 Новинки", callback_data="new")
-    kb.button(text="🔎 Знайти модель", callback_data="search")
-    kb.button(text="📦 Наявність розмірів", callback_data="sizes")
-    kb.button(text="📩 Зв'язатися з менеджером", callback_data="contact")
+    kb.button(
+        text="👟 Каталог кросівок",
+        callback_data="catalog"
+    )
+
+    kb.button(
+        text="🔥 Новинки",
+        callback_data="new"
+    )
+
+    kb.button(
+        text="🔎 Знайти модель",
+        callback_data="search"
+    )
+
+    kb.button(
+        text="📦 Наявність розмірів",
+        callback_data="sizes"
+    )
+
+    kb.button(
+        text="❤️ Обране",
+        callback_data="favorites"
+    )
+
+    kb.button(
+        text="📩 Зв'язатися з менеджером",
+        callback_data="contact"
+    )
 
     kb.adjust(1)
+
     return kb.as_markup()
 
 
@@ -151,6 +199,12 @@ def get_article(product):
     return product.get("vendor_code") or ""
 
 
+def short_key(key):
+    return hashlib.sha256(
+        str(key).encode("utf-8")
+    ).hexdigest()[:32]
+
+
 def manager_button(kb, product, selected_size=None):
     if not MANAGER:
         kb.button(
@@ -185,13 +239,43 @@ def manager_button(kb, product, selected_size=None):
     )
 
 
+async def favorite_button(kb, user_id, product):
+    key = short_key(product_key(product))
+
+    try:
+        saved = await is_favorite(
+            user_id,
+            product
+        )
+
+        if saved:
+            kb.button(
+                text="❤️ Видалити з обраного",
+                callback_data=f"favremove:{key}"
+            )
+        else:
+            kb.button(
+                text="🤍 Додати в обране",
+                callback_data=f"favadd:{key}"
+            )
+
+    except Exception:
+        logging.exception("Favorite button error")
+
+        kb.button(
+            text="🤍 Додати в обране",
+            callback_data=f"favadd:{key}"
+        )
+
+
 def product_caption(
     product,
     index,
     total,
     selected_size=None,
     is_search=False,
-    is_new=False
+    is_new=False,
+    is_saved=False
 ):
     name = product.get("name") or "Кросівки"
     price = product.get("price") or ""
@@ -210,6 +294,9 @@ def product_caption(
 
     if is_new:
         caption += "🔥 НОВИНКА\n\n"
+
+    if is_saved:
+        caption += "❤️ ОБРАНЕ\n\n"
 
     caption += f"👟 {name}\n\n"
 
@@ -240,10 +327,17 @@ def product_caption(
         caption += (
             f"🔎 Результат {index + 1} із {total}"
         )
+
     elif is_new:
         caption += (
             f"🔥 Новинка {index + 1} із {total}"
         )
+
+    elif is_saved:
+        caption += (
+            f"❤️ Обране {index + 1} із {total}"
+        )
+
     else:
         caption += (
             f"📦 Товар {index + 1} із {total}"
@@ -326,7 +420,7 @@ async def start(message: Message):
 @dp.callback_query(F.data == "home")
 @dp.callback_query(F.data == "catalog_home")
 async def home(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     search_users.discard(callback.from_user.id)
 
@@ -339,7 +433,7 @@ async def home(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "catalog")
 async def choose_brand(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     search_users.discard(callback.from_user.id)
 
@@ -396,7 +490,7 @@ async def choose_brand(callback: CallbackQuery):
 @dp.callback_query(F.data.startswith("sizebrand:"))
 @dp.callback_query(F.data.startswith("sizepage:"))
 async def catalog(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     try:
         products = await load_catalog()
@@ -467,6 +561,12 @@ async def catalog(callback: CallbackQuery):
                 )
             )
 
+            await favorite_button(
+                kb,
+                callback.from_user.id,
+                product
+            )
+
             manager_button(
                 kb,
                 product,
@@ -488,7 +588,7 @@ async def catalog(callback: CallbackQuery):
                 callback_data="catalog_home"
             )
 
-            kb.adjust(2, 1, 1, 1, 1)
+            kb.adjust(2, 1, 1, 1, 1, 1)
 
         else:
             kb.button(
@@ -499,6 +599,12 @@ async def catalog(callback: CallbackQuery):
             kb.button(
                 text="Далі ➡️",
                 callback_data=f"page:{brand}:{index + 1}"
+            )
+
+            await favorite_button(
+                kb,
+                callback.from_user.id,
+                product
             )
 
             manager_button(kb, product)
@@ -513,7 +619,7 @@ async def catalog(callback: CallbackQuery):
                 callback_data="catalog_home"
             )
 
-            kb.adjust(2, 1, 1, 1)
+            kb.adjust(2, 1, 1, 1, 1)
 
         await show_product(
             callback.message,
@@ -532,7 +638,7 @@ async def catalog(callback: CallbackQuery):
         )
 
 
-async def show_new_products(message, index=0):
+async def show_new_products(message, user_id, index=0):
     products = new_products_cache
 
     if not products:
@@ -568,6 +674,12 @@ async def show_new_products(message, index=0):
         callback_data=f"newpage:{index + 1}"
     )
 
+    await favorite_button(
+        kb,
+        user_id,
+        product
+    )
+
     manager_button(kb, product)
 
     kb.button(
@@ -580,7 +692,7 @@ async def show_new_products(message, index=0):
         callback_data="catalog_home"
     )
 
-    kb.adjust(2, 1, 1, 1)
+    kb.adjust(2, 1, 1, 1, 1)
 
     await show_product(
         message,
@@ -593,7 +705,7 @@ async def show_new_products(message, index=0):
 
 @dp.callback_query(F.data == "new")
 async def new(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     search_users.discard(callback.from_user.id)
 
@@ -601,7 +713,8 @@ async def new(callback: CallbackQuery):
         await refresh_new_products()
 
         await show_new_products(
-            callback.message
+            callback.message,
+            callback.from_user.id
         )
 
     except Exception:
@@ -616,7 +729,7 @@ async def new(callback: CallbackQuery):
 
 @dp.callback_query(F.data.startswith("newpage:"))
 async def new_page(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     try:
         if not new_products_ready:
@@ -628,6 +741,7 @@ async def new_page(callback: CallbackQuery):
 
         await show_new_products(
             callback.message,
+            callback.from_user.id,
             index
         )
 
@@ -640,9 +754,324 @@ async def new_page(callback: CallbackQuery):
         )
 
 
+async def show_favorites(message, user_id, index=0):
+    saved = await get_favorites(user_id)
+
+    if not saved:
+        kb = InlineKeyboardBuilder()
+
+        kb.button(
+            text="👟 Перейти до каталогу",
+            callback_data="catalog"
+        )
+
+        kb.button(
+            text="🏠 Головне меню",
+            callback_data="catalog_home"
+        )
+
+        kb.adjust(1)
+
+        await show_menu(
+            message,
+            "❤️ ОБРАНЕ\n\n"
+            "Тут поки немає збережених моделей.\n\n"
+            "Додавай улюблені кросівки "
+            "натискаючи 🤍 у картці товару.",
+            kb.as_markup()
+        )
+
+        return
+
+    products = await load_catalog()
+
+    catalog_map = {
+        product_key(p): p
+        for p in products
+    }
+
+    index = index % len(saved)
+
+    row = saved[index]
+    key = row["product_key"]
+    product = catalog_map.get(key)
+
+    kb = InlineKeyboardBuilder()
+
+    kb.button(
+        text="⬅️ Назад",
+        callback_data=f"favpage:{index - 1}"
+    )
+
+    kb.button(
+        text="Далі ➡️",
+        callback_data=f"favpage:{index + 1}"
+    )
+
+    kb.button(
+        text="❤️ Видалити з обраного",
+        callback_data=(
+            f"favdelete:{short_key(key)}:{index}"
+        )
+    )
+
+    if product:
+        manager_button(kb, product)
+
+    kb.button(
+        text="👟 Каталог кросівок",
+        callback_data="catalog"
+    )
+
+    kb.button(
+        text="🏠 Головне меню",
+        callback_data="catalog_home"
+    )
+
+    kb.adjust(2, 1)
+
+    if not product:
+        await show_menu(
+            message,
+            "❤️ ОБРАНЕ\n\n"
+            f"👟 {row['product_name']}\n\n"
+            "❌ Наразі немає в наявності.\n\n"
+            "Модель залишиться в обраному.\n\n"
+            f"❤️ Обране {index + 1} із {len(saved)}",
+            kb.as_markup()
+        )
+
+        return
+
+    caption = product_caption(
+        product,
+        index,
+        len(saved),
+        is_saved=True
+    )
+
+    await show_product(
+        message,
+        product,
+        caption,
+        kb.as_markup(),
+        edit=True
+    )
+
+
+@dp.callback_query(F.data == "favorites")
+async def favorites_menu(callback: CallbackQuery):
+    await safe_answer(callback)
+
+    search_users.discard(callback.from_user.id)
+
+    try:
+        await show_favorites(
+            callback.message,
+            callback.from_user.id
+        )
+
+    except Exception:
+        logging.exception("Favorites menu error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити обране.",
+            reply_markup=back_menu()
+        )
+
+
+@dp.callback_query(F.data.startswith("favpage:"))
+async def favorites_page(callback: CallbackQuery):
+    await safe_answer(callback)
+
+    try:
+        index = int(
+            callback.data.split(":")[1]
+        )
+
+        await show_favorites(
+            callback.message,
+            callback.from_user.id,
+            index
+        )
+
+    except Exception:
+        logging.exception("Favorites page error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити обране.",
+            reply_markup=back_menu()
+        )
+
+
+async def update_favorite_keyboard(
+    message,
+    key,
+    saved
+):
+    if not message.reply_markup:
+        return
+
+    keyboard = message.reply_markup.model_copy(
+        deep=True
+    )
+
+    changed = False
+
+    for row in keyboard.inline_keyboard:
+        for button in row:
+            if button.callback_data in (
+                f"favadd:{key}",
+                f"favremove:{key}"
+            ):
+                if saved:
+                    new_text = "❤️ Видалити з обраного"
+                    new_data = f"favremove:{key}"
+                else:
+                    new_text = "🤍 Додати в обране"
+                    new_data = f"favadd:{key}"
+
+                if (
+                    button.text != new_text
+                    or button.callback_data != new_data
+                ):
+                    button.text = new_text
+                    button.callback_data = new_data
+                    changed = True
+
+    if changed:
+        await message.edit_reply_markup(
+            reply_markup=keyboard
+        )
+
+
+@dp.callback_query(F.data.startswith("favadd:"))
+async def favorite_add(callback: CallbackQuery):
+    await safe_answer(callback)
+
+    user_id = callback.from_user.id
+    key = callback.data.split(":", 1)[1]
+
+    try:
+        products = await load_catalog()
+
+        product = next(
+            (
+                p for p in products
+                if short_key(product_key(p)) == key
+            ),
+            None
+        )
+
+        if not product:
+            await callback.message.answer(
+                "⚠️ Цієї моделі наразі "
+                "немає в наявності."
+            )
+            return
+
+        await add_favorite(
+            user_id,
+            product
+        )
+
+        await update_favorite_keyboard(
+            callback.message,
+            key,
+            True
+        )
+
+    except Exception:
+        logging.exception("Favorite add error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося додати модель "
+            "в обране. Спробуй ще раз."
+        )
+
+
+@dp.callback_query(F.data.startswith("favremove:"))
+async def favorite_remove(callback: CallbackQuery):
+    await safe_answer(callback)
+
+    user_id = callback.from_user.id
+    key = callback.data.split(":", 1)[1]
+
+    try:
+        saved = await get_favorites(user_id)
+
+        row = next(
+            (
+                item for item in saved
+                if short_key(item["product_key"]) == key
+            ),
+            None
+        )
+
+        if row:
+            await remove_favorite(
+                user_id,
+                row["product_key"]
+            )
+
+        await update_favorite_keyboard(
+            callback.message,
+            key,
+            False
+        )
+
+    except Exception:
+        logging.exception("Favorite remove error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося видалити модель."
+        )
+
+
+@dp.callback_query(F.data.startswith("favdelete:"))
+async def favorite_delete(callback: CallbackQuery):
+    await safe_answer(callback)
+
+    user_id = callback.from_user.id
+
+    try:
+        _, key, index = callback.data.split(":")
+        index = int(index)
+
+        saved = await get_favorites(user_id)
+
+        row = next(
+            (
+                item for item in saved
+                if short_key(item["product_key"]) == key
+            ),
+            None
+        )
+
+        if row:
+            await remove_favorite(
+                user_id,
+                row["product_key"]
+            )
+
+        await show_favorites(
+            callback.message,
+            user_id,
+            index
+        )
+
+    except Exception:
+        logging.exception("Favorite delete error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося оновити обране.",
+            reply_markup=back_menu()
+        )
+
+
 @dp.callback_query(F.data == "search")
 async def search(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     search_users.add(callback.from_user.id)
 
@@ -656,7 +1085,7 @@ async def search(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "sizes")
 async def sizes(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     search_users.discard(callback.from_user.id)
 
@@ -711,7 +1140,7 @@ async def sizes(callback: CallbackQuery):
 
 @dp.callback_query(F.data.startswith("size:"))
 async def size_brands(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     try:
         size = callback.data.split(":", 1)[1]
@@ -778,7 +1207,7 @@ async def size_brands(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "contact")
 async def contact(callback: CallbackQuery):
-    await callback.answer()
+    await safe_answer(callback)
 
     search_users.discard(callback.from_user.id)
 
@@ -809,6 +1238,7 @@ async def contact(callback: CallbackQuery):
 async def show_search(
     message,
     products,
+    user_id,
     index=0,
     edit=False
 ):
@@ -834,6 +1264,12 @@ async def show_search(
         callback_data=f"searchpage:{index + 1}"
     )
 
+    await favorite_button(
+        kb,
+        user_id,
+        product
+    )
+
     manager_button(kb, product)
 
     kb.button(
@@ -846,7 +1282,7 @@ async def show_search(
         callback_data="catalog_home"
     )
 
-    kb.adjust(2, 1, 1, 1)
+    kb.adjust(2, 1, 1, 1, 1)
 
     await show_product(
         message,
@@ -888,7 +1324,11 @@ async def process_search(message: Message):
         search_users.discard(user_id)
         search_results[user_id] = results
 
-        await show_search(message, results)
+        await show_search(
+            message,
+            results,
+            user_id
+        )
 
     except Exception:
         logging.exception("Search error")
@@ -904,13 +1344,14 @@ async def search_page(callback: CallbackQuery):
     products = search_results.get(user_id, [])
 
     if not products:
-        await callback.answer(
+        await safe_answer(
+            callback,
             "Повтори пошук.",
             show_alert=True
         )
         return
 
-    await callback.answer()
+    await safe_answer(callback)
 
     try:
         index = int(callback.data.split(":")[1])
@@ -918,6 +1359,7 @@ async def search_page(callback: CallbackQuery):
         await show_search(
             callback.message,
             products,
+            user_id,
             index,
             edit=True
         )
