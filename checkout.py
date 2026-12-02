@@ -547,29 +547,36 @@ async def confirm_order(
             + f"\n\n💬 Клієнт: {contact}"
         )
 
+
         delivered = 0
+        admin_messages = []
 
         for admin_id in ADMIN_IDS:
             try:
                 if data["photo_url"] and len(text) <= 1024:
                     try:
-                        await callback.bot.send_photo(
+                        sent = await callback.bot.send_photo(
                             chat_id=admin_id,
                             photo=data["photo_url"],
                             caption=text
                         )
 
                     except Exception:
-                        await callback.bot.send_message(
+                        sent = await callback.bot.send_message(
                             chat_id=admin_id,
                             text=text
                         )
 
                 else:
-                    await callback.bot.send_message(
+                    sent = await callback.bot.send_message(
                         chat_id=admin_id,
                         text=text
                     )
+
+                admin_messages.append({
+                    "chat_id": sent.chat.id,
+                    "message_id": sent.message_id
+                })
 
                 delivered += 1
 
@@ -578,6 +585,31 @@ async def confirm_order(
                     "Order %s notification failed",
                     order_id
                 )
+
+        if admin_messages:
+            try:
+                saved_order = await save_admin_messages(
+                    order_id,
+                    admin_messages
+                )
+
+                if not saved_order:
+                    raise RuntimeError(
+                        "Admin messages not saved"
+                    )
+
+                await sync_admin_messages(
+                    callback.bot,
+                    saved_order,
+                    None
+                )
+
+            except Exception:
+                logging.error(
+                    "Order %s admin setup failed",
+                    order_id
+                )
+
 
         if delivered:
             result = (
