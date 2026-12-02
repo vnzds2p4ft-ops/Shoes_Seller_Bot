@@ -15,6 +15,7 @@ from broadcast_editor import router as broadcast_editor_router
 from broadcast_drafts import router as broadcast_drafts_router
 from broadcast_sender import router as broadcast_sender_router
 from broadcast_history import router as broadcast_history_router
+from broadcast_stats import router as broadcast_stats_router
 
 
 router = Router()
@@ -26,6 +27,7 @@ router.include_router(broadcast_editor_router)
 router.include_router(broadcast_drafts_router)
 router.include_router(broadcast_sender_router)
 router.include_router(broadcast_history_router)
+router.include_router(broadcast_stats_router)
 
 
 ADMIN_IDS = {
@@ -163,6 +165,11 @@ def broadcast_keyboard(stats):
     kb.button(
         text="📊 Історія розсилок",
         callback_data="ab:history"
+    )
+
+    kb.button(
+        text="📈 Аналітика розсилок",
+        callback_data="ab:stats"
     )
 
     kb.button(
