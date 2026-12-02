@@ -12,6 +12,8 @@ from new_products import sync_new_products, product_key
 from checkout import router as checkout_router, order_button
 from my_orders import router as my_orders_router
 from user_middleware import UserMiddleware
+from admin_panel import router as admin_panel_router, open_admin
+from aiogram.filters import Command
 
 from favorites import (
     get_favorites,
@@ -44,6 +46,8 @@ bot = Bot(token=TOKEN)
 dp = Dispatcher()
 dp.include_router(checkout_router)
 dp.include_router(my_orders_router)
+dp.include_router(admin_panel_router)
+dp.message.register(open_admin, Command("admin"))
 
 user_middleware = UserMiddleware()
 
