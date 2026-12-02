@@ -16,6 +16,7 @@ from admin_panel import router as admin_panel_router, open_admin
 from admin_search import find_order, find_user
 from subscriptions import router as subscriptions_router
 from broadcast_builder import receive_broadcast, is_broadcast_reply
+from broadcast_editor import receive_edit, is_edit_reply
 from aiogram.filters import Command
 
 from favorites import (
@@ -56,6 +57,7 @@ dp.message.register(open_admin, Command("admin"))
 dp.message.register(find_order, Command("findorder"))
 dp.message.register(find_user, Command("finduser"))
 dp.message.register(receive_broadcast, is_broadcast_reply)
+dp.message.register(receive_edit, is_edit_reply)
 
 user_middleware = UserMiddleware()
 
