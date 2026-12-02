@@ -17,10 +17,17 @@ from aiogram.exceptions import TelegramBadRequest
 
 from catalog import load_catalog
 from new_products import product_key
-from orders import create_order
+from orders import create_order, save_admin_messages
+
+from order_admin import (
+    router as admin_router,
+    admin_keyboard,
+    sync_admin_messages
+)
 
 
 router = Router()
+router.include_router(admin_router)
 
 ADMIN_IDS = list(dict.fromkeys(
     int(value.strip())
