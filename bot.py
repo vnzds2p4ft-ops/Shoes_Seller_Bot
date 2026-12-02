@@ -17,6 +17,7 @@ from admin_search import find_order, find_user
 from subscriptions import router as subscriptions_router
 from broadcast_builder import receive_broadcast, is_broadcast_reply
 from broadcast_editor import receive_edit, is_edit_reply
+from broadcast_recovery import recovery_loop
 from aiogram.filters import Command
 
 from favorites import (
@@ -70,6 +71,7 @@ search_results = {}
 new_products_cache = []
 new_products_ready = False
 new_products_task = None
+broadcast_recovery_task = None
 new_products_lock = asyncio.Lock()
 
 
@@ -1422,7 +1424,7 @@ async def unknown(message: Message):
 
 
 async def on_startup(bot: Bot):
-    global new_products_task
+    global new_products_task, broadcast_recovery_task
 
     await bot.set_webhook(
         url=f"{BASE_URL.rstrip('/')}/webhook",
@@ -1434,13 +1436,31 @@ async def on_startup(bot: Bot):
         new_products_worker()
     )
 
+    broadcast_recovery_task = asyncio.create_task(
+        recovery_loop(bot)
+    )
+
 
 async def on_shutdown():
-    if new_products_task is not None:
-        new_products_task.cancel()
+    global new_products_task, broadcast_recovery_task
 
+    tasks = [
+        task for task in (
+            new_products_task,
+            broadcast_recovery_task
+        )
+        if task is not None
+    ]
+
+    for task in tasks:
+        task.cancel()
+
+    for task in tasks:
         with suppress(asyncio.CancelledError):
-            await new_products_task
+            await task
+
+    new_products_task = None
+    broadcast_recovery_task = None
 
 
 async def health(request):
