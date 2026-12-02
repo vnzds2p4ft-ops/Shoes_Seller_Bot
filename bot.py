@@ -915,7 +915,7 @@ async def update_favorite_keyboard(
     keyboard = type(message.reply_markup).model_validate(
         message.reply_markup.model_dump()
 )
-    )
+    
 
     changed = False
 
