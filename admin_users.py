@@ -744,13 +744,3 @@ async def client_history(callback: CallbackQuery):
         await show_error(callback.message)
 
 
-@router.callback_query(F.data == "au:search")
-async def search_client(callback: CallbackQuery):
-    if not await check_admin(callback):
-        return
-
-    await callback.answer(
-        "🚧 Пошук клієнтів у розробці.",
-        show_alert=True
-    )
-
