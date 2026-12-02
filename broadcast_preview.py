@@ -446,18 +446,6 @@ async def confirm_broadcast(callback: CallbackQuery):
         )
 
 
-@router.callback_query(
-    F.data.startswith("bp:edit:")
-)
-async def edit_placeholder(callback: CallbackQuery):
-
-    if not await check_admin(callback):
-        return
-
-    await callback.answer(
-        "🚧 Редагування повідомлення у розробці.",
-        show_alert=True
-    )
 
 
 @router.callback_query(
