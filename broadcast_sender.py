@@ -21,10 +21,7 @@ from broadcast_builder import (
 )
 
 from broadcast_audience import check_admin
-
-from broadcast_confirmation import (
-    validate_confirmation
-)
+from broadcast_confirmation import validate_confirmation
 
 
 router = Router()
@@ -32,6 +29,10 @@ router = Router()
 SEND_DELAY = 0.15
 
 active_broadcasts = set()
+
+
+class WorkerLeaseLost(RuntimeError):
+    pass
 
 
 def utc_now():
@@ -83,6 +84,42 @@ async def database_request(
             return await response.json()
 
 
+async def ensure_worker(
+    broadcast_id,
+    stop_event
+):
+
+    from broadcast_recovery import refresh_heartbeat
+
+    if stop_event.is_set():
+
+        raise WorkerLeaseLost(
+            "Broadcast worker stopped"
+        )
+
+    try:
+
+        active = await refresh_heartbeat(
+            broadcast_id
+        )
+
+    except Exception as error:
+
+        stop_event.set()
+
+        raise WorkerLeaseLost(
+            "Worker verification failed"
+        ) from error
+
+    if not active or stop_event.is_set():
+
+        stop_event.set()
+
+        raise WorkerLeaseLost(
+            "Broadcast worker lease lost"
+        )
+
+
 async def start_broadcast(
     draft_id,
     admin_id,
@@ -92,7 +129,6 @@ async def start_broadcast(
     recipients = confirmation["recipients"]
 
     if not recipients:
-
         return False
 
     if any(
@@ -121,16 +157,20 @@ async def start_broadcast(
 
 async def claim_recipient(
     broadcast_id,
-    user_id
+    user_id,
+    stop_event
 ):
+
+    await ensure_worker(
+        broadcast_id,
+        stop_event
+    )
 
     result = await database_request(
         "PATCH",
         "broadcast_recipients",
         params={
-            "broadcast_id": (
-                f"eq.{broadcast_id}"
-            ),
+            "broadcast_id": f"eq.{broadcast_id}",
             "user_id": f"eq.{user_id}",
             "status": "eq.pending"
         },
@@ -146,8 +186,14 @@ async def update_recipient(
     broadcast_id,
     user_id,
     status,
+    stop_event,
     error=None
 ):
+
+    await ensure_worker(
+        broadcast_id,
+        stop_event
+    )
 
     data = {
         "status": status,
@@ -166,9 +212,7 @@ async def update_recipient(
         "PATCH",
         "broadcast_recipients",
         params={
-            "broadcast_id": (
-                f"eq.{broadcast_id}"
-            ),
+            "broadcast_id": f"eq.{broadcast_id}",
             "user_id": f"eq.{user_id}",
             "status": "eq.sending"
         },
@@ -200,9 +244,7 @@ def recipient_keyboard(draft):
 
     kb = InlineKeyboardBuilder()
 
-    if draft.get(
-        "include_catalog_button"
-    ):
+    if draft.get("include_catalog_button"):
 
         kb.button(
             text="👟 Перейти до каталогу",
@@ -222,7 +264,8 @@ def recipient_keyboard(draft):
 async def deliver_message(
     bot,
     user_id,
-    draft
+    draft,
+    stop_event
 ):
 
     if user_id not in ADMIN_IDS:
@@ -232,31 +275,42 @@ async def deliver_message(
             "Recipient is not an administrator"
         )
 
-    keyboard = recipient_keyboard(
-        draft
-    )
+    broadcast_id = int(draft["id"])
+
+    keyboard = recipient_keyboard(draft)
 
     for attempt in range(2):
+
+        await ensure_worker(
+            broadcast_id,
+            stop_event
+        )
 
         try:
 
             if draft.get("photo_file_id"):
 
-                await bot.send_photo(
-                    chat_id=user_id,
-                    photo=draft["photo_file_id"],
-                    caption=draft["message_text"],
-                    reply_markup=keyboard,
-                    parse_mode=None
+                await asyncio.wait_for(
+                    bot.send_photo(
+                        chat_id=user_id,
+                        photo=draft["photo_file_id"],
+                        caption=draft["message_text"],
+                        reply_markup=keyboard,
+                        parse_mode=None
+                    ),
+                    timeout=45
                 )
 
             else:
 
-                await bot.send_message(
-                    chat_id=user_id,
-                    text=draft["message_text"],
-                    reply_markup=keyboard,
-                    parse_mode=None
+                await asyncio.wait_for(
+                    bot.send_message(
+                        chat_id=user_id,
+                        text=draft["message_text"],
+                        reply_markup=keyboard,
+                        parse_mode=None
+                    ),
+                    timeout=45
                 )
 
             return "sent", None
@@ -268,9 +322,22 @@ async def deliver_message(
                 and error.retry_after <= 30
             ):
 
-                await asyncio.sleep(
-                    error.retry_after + 1
-                )
+                try:
+
+                    await asyncio.wait_for(
+                        stop_event.wait(),
+                        timeout=error.retry_after + 1
+                    )
+
+                except asyncio.TimeoutError:
+
+                    pass
+
+                if stop_event.is_set():
+
+                    raise WorkerLeaseLost(
+                        "Worker stopped during retry delay"
+                    )
 
                 continue
 
@@ -283,6 +350,10 @@ async def deliver_message(
         except TelegramBadRequest as error:
 
             return "failed", str(error)
+
+        except asyncio.CancelledError:
+
+            raise
 
         except Exception:
 
@@ -301,29 +372,39 @@ async def deliver_message(
 async def finish_broadcast(
     broadcast_id,
     counts,
-    status
+    status,
+    stop_event
 ):
+
+    from broadcast_recovery import WORKER_ID
+
+    await ensure_worker(
+        broadcast_id,
+        stop_event
+    )
 
     result = await database_request(
         "PATCH",
         "broadcasts",
         params={
             "id": f"eq.{broadcast_id}",
-            "status": "eq.sending"
+            "status": "eq.sending",
+            "worker_id": f"eq.{WORKER_ID}"
         },
         data={
             "status": status,
             "sent_count": counts["sent"],
             "failed_count": counts["failed"],
             "blocked_count": counts["blocked"],
-            "finished_at": utc_now()
+            "finished_at": utc_now(),
+            "worker_id": None
         }
     )
 
     if not result:
 
-        raise RuntimeError(
-            "Broadcast status not updated"
+        raise WorkerLeaseLost(
+            "Broadcast finalization rejected"
         )
 
 
@@ -371,6 +452,7 @@ def report_text(
         - counts["failed"]
         - counts["blocked"]
         - counts["unknown"]
+        - counts.get("skipped", 0)
     )
 
     return (
@@ -383,6 +465,8 @@ def report_text(
         f"🚫 Недоступні: {counts['blocked']}\n"
         f"⚠️ Невідомий результат: "
         f"{counts['unknown']}\n"
+        f"⏭ Пропущено: "
+        f"{counts.get('skipped', 0)}\n"
         f"⏳ Не оброблено: {remaining}\n\n"
         f"📊 Успішно надіслано: {percent}%"
     )
@@ -394,95 +478,179 @@ async def process_broadcast(
     confirmation
 ):
 
+    from broadcast_recovery import (
+        acquire_worker,
+        heartbeat_loop,
+        get_recipient_counts
+    )
+
     draft = confirmation["draft"]
 
     broadcast_id = int(draft["id"])
 
     recipients = confirmation["recipients"]
 
-    counts = {
-        "sent": 0,
-        "failed": 0,
-        "blocked": 0,
-        "unknown": 0
-    }
+    acquired = await acquire_worker(
+        broadcast_id
+    )
+
+    if not acquired:
+
+        await bot.send_message(
+            admin_id,
+            "⚠️ Не вдалося отримати "
+            "доступ до процесу розсилки.\n\n"
+            "Перевір її статус в історії.",
+            reply_markup=report_keyboard()
+        )
+
+        return
+
+    stop_event = asyncio.Event()
+
+    heartbeat_task = asyncio.create_task(
+        heartbeat_loop(
+            broadcast_id,
+            stop_event
+        )
+    )
 
     final_status = "completed"
 
+    report_counts = None
+
     try:
 
-        for user_id in recipients:
+        try:
 
-            claimed = await claim_recipient(
-                broadcast_id,
-                user_id
+            for user_id in recipients:
+
+                claimed = await claim_recipient(
+                    broadcast_id,
+                    user_id,
+                    stop_event
+                )
+
+                if not claimed:
+
+                    final_status = "failed"
+
+                    break
+
+                status, error = await deliver_message(
+                    bot,
+                    user_id,
+                    draft,
+                    stop_event
+                )
+
+                if status == "unknown":
+
+                    final_status = "failed"
+
+                    # Never retry uncertain delivery.
+                    # Keep the recipient in "sending".
+
+                    break
+
+                await update_recipient(
+                    broadcast_id,
+                    user_id,
+                    status,
+                    stop_event,
+                    error
+                )
+
+                if status == "blocked":
+
+                    try:
+
+                        await mark_blocked(user_id)
+
+                    except Exception:
+
+                        logging.exception(
+                            "Blocked user update error"
+                        )
+
+                await asyncio.sleep(SEND_DELAY)
+
+        except WorkerLeaseLost:
+
+            raise
+
+        except asyncio.CancelledError:
+
+            raise
+
+        except Exception:
+
+            final_status = "failed"
+
+            logging.exception(
+                "Broadcast processing error"
             )
 
-            if not claimed:
-
-                final_status = "failed"
-
-                break
-
-            status, error = await deliver_message(
-                bot,
-                user_id,
-                draft
-            )
-
-            if status == "unknown":
-
-                counts["unknown"] += 1
-
-                final_status = "failed"
-
-                # Leave the recipient in "sending".
-                # Never retry uncertain delivery.
-
-                break
-
-            await update_recipient(
-                broadcast_id,
-                user_id,
-                status,
-                error
-            )
-
-            counts[status] += 1
-
-            if status == "blocked":
-
-                try:
-
-                    await mark_blocked(
-                        user_id
-                    )
-
-                except Exception:
-
-                    logging.exception(
-                        "Blocked user update error"
-                    )
-
-            await asyncio.sleep(
-                SEND_DELAY
-            )
-
-    except Exception:
-
-        final_status = "failed"
-
-        logging.exception(
-            "Broadcast processing error"
+        await ensure_worker(
+            broadcast_id,
+            stop_event
         )
 
-    try:
+        actual = await get_recipient_counts(
+            broadcast_id
+        )
+
+        report_counts = {
+            "sent": actual["sent"],
+            "failed": actual["failed"],
+            "blocked": actual["blocked"],
+            "unknown": actual["sending"],
+            "skipped": actual["skipped"]
+        }
+
+        if (
+            actual["pending"] > 0
+            or actual["sending"] > 0
+            or sum(actual.values()) != len(recipients)
+        ):
+
+            final_status = "failed"
 
         await finish_broadcast(
             broadcast_id,
-            counts,
-            final_status
+            report_counts,
+            final_status,
+            stop_event
         )
+
+    except asyncio.CancelledError:
+
+        logging.warning(
+            "Broadcast %s interrupted by shutdown",
+            broadcast_id
+        )
+
+        raise
+
+    except WorkerLeaseLost:
+
+        logging.warning(
+            "Broadcast %s lost worker lease",
+            broadcast_id
+        )
+
+        await bot.send_message(
+            admin_id,
+            f"⚠️ Розсилку №{broadcast_id} "
+            "призупинено.\n\n"
+            "Втрачено доступ до процесу "
+            "відправки.\n\n"
+            "Не запускай повторну розсилку. "
+            "Перевір її статус в історії.",
+            reply_markup=report_keyboard()
+        )
+
+        return
 
     except Exception:
 
@@ -494,19 +662,33 @@ async def process_broadcast(
             admin_id,
             f"⚠️ Розсилка №{broadcast_id}.\n\n"
             "Не вдалося підтвердити "
-            "збереження результатів.\n"
+            "збереження результатів.\n\n"
             "Не запускай повторну розсилку.",
             reply_markup=report_keyboard()
         )
 
         return
 
+    finally:
+
+        stop_event.set()
+
+        heartbeat_task.cancel()
+
+        try:
+
+            await heartbeat_task
+
+        except asyncio.CancelledError:
+
+            pass
+
     await bot.send_message(
         admin_id,
         report_text(
             broadcast_id,
             len(recipients),
-            counts,
+            report_counts,
             final_status
         ),
         reply_markup=report_keyboard()
@@ -559,12 +741,10 @@ async def send_broadcast(
             "🔍 Перевіряємо розсилку..."
         )
 
-        confirmation = (
-            await validate_confirmation(
-                draft_id,
-                admin_id,
-                token
-            )
+        confirmation = await validate_confirmation(
+            draft_id,
+            admin_id,
+            token
         )
 
         started = await start_broadcast(
@@ -608,6 +788,10 @@ async def send_broadcast(
             confirmation
         )
 
+    except asyncio.CancelledError:
+
+        raise
+
     except ValueError as error:
 
         await callback.message.answer(
@@ -635,4 +819,3 @@ async def send_broadcast(
         active_broadcasts.discard(
             draft_id
         )
-
