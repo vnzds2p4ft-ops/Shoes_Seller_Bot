@@ -1,8 +1,11 @@
 import os
 import re
+import asyncio
 import logging
+from contextlib import suppress
 from urllib.parse import quote
 from catalog import load_catalog
+from new_products import sync_new_products
 
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
@@ -28,6 +31,42 @@ dp = Dispatcher()
 search_users = set()
 search_results = {}
 
+new_products_cache = []
+new_products_ready = False
+new_products_task = None
+new_products_lock = asyncio.Lock()
+
+
+async def refresh_new_products():
+    global new_products_cache, new_products_ready
+
+    async with new_products_lock:
+        products = await load_catalog()
+
+        if not products:
+            raise RuntimeError("Catalog is empty")
+
+        new_products_cache = await sync_new_products(products)
+        new_products_ready = True
+
+        logging.info(
+            "New products available: %s",
+            len(new_products_cache)
+        )
+
+        return new_products_cache
+
+
+async def new_products_worker():
+    while True:
+        try:
+            await refresh_new_products()
+
+        except Exception:
+            logging.exception("New products sync error")
+
+        await asyncio.sleep(300)
+
 
 def main_menu():
     kb = InlineKeyboardBuilder()
@@ -44,10 +83,12 @@ def main_menu():
 
 def back_menu():
     kb = InlineKeyboardBuilder()
+
     kb.button(
         text="↩️ Головне меню",
         callback_data="catalog_home"
     )
+
     return kb.as_markup()
 
 
@@ -149,7 +190,8 @@ def product_caption(
     index,
     total,
     selected_size=None,
-    is_search=False
+    is_search=False,
+    is_new=False
 ):
     name = product.get("name") or "Кросівки"
     price = product.get("price") or ""
@@ -164,7 +206,12 @@ def product_caption(
         str(s) for s in available_sizes
     ) or "Уточнюйте"
 
-    caption = f"👟 {name}\n\n"
+    caption = ""
+
+    if is_new:
+        caption += "🔥 НОВИНКА\n\n"
+
+    caption += f"👟 {name}\n\n"
 
     if article:
         caption += f"🏷 Артикул: {article}\n"
@@ -193,6 +240,10 @@ def product_caption(
         caption += (
             f"🔎 Результат {index + 1} із {total}"
         )
+    elif is_new:
+        caption += (
+            f"🔥 Новинка {index + 1} із {total}"
+        )
     else:
         caption += (
             f"📦 Товар {index + 1} із {total}"
@@ -217,7 +268,13 @@ async def show_menu(message, text, keyboard):
         )
 
 
-async def show_product(message, product, caption, keyboard, edit=False):
+async def show_product(
+    message,
+    product,
+    caption,
+    keyboard,
+    edit=False
+):
     pictures = product.get("pictures") or []
 
     if pictures:
@@ -327,6 +384,7 @@ async def choose_brand(callback: CallbackQuery):
 
     except Exception:
         logging.exception("Brand menu error")
+
         await callback.message.answer(
             "⚠️ Не вдалося завантажити каталог.",
             reply_markup=back_menu()
@@ -474,19 +532,112 @@ async def catalog(callback: CallbackQuery):
         )
 
 
+async def show_new_products(message, index=0):
+    products = new_products_cache
+
+    if not products:
+        await show_menu(
+            message,
+            "🔥 НОВИНКИ\n\n"
+            "За останні 7 днів нових моделей "
+            "поки немає.\n\n"
+            "Зазирни сюди пізніше!",
+            back_menu()
+        )
+        return
+
+    index = index % len(products)
+    product = products[index]
+
+    caption = product_caption(
+        product,
+        index,
+        len(products),
+        is_new=True
+    )
+
+    kb = InlineKeyboardBuilder()
+
+    kb.button(
+        text="⬅️ Назад",
+        callback_data=f"newpage:{index - 1}"
+    )
+
+    kb.button(
+        text="Далі ➡️",
+        callback_data=f"newpage:{index + 1}"
+    )
+
+    manager_button(kb, product)
+
+    kb.button(
+        text="👟 Каталог кросівок",
+        callback_data="catalog"
+    )
+
+    kb.button(
+        text="🏠 Головне меню",
+        callback_data="catalog_home"
+    )
+
+    kb.adjust(2, 1, 1, 1)
+
+    await show_product(
+        message,
+        product,
+        caption,
+        kb.as_markup(),
+        edit=True
+    )
+
+
 @dp.callback_query(F.data == "new")
 async def new(callback: CallbackQuery):
     await callback.answer()
 
     search_users.discard(callback.from_user.id)
 
-    await show_menu(
-        callback.message,
-        "🔥 НОВИНКИ\n\n"
-        "Тут з'являтимуться найновіші "
-        "моделі SHOESSELLER.",
-        back_menu()
-    )
+    try:
+        await refresh_new_products()
+
+        await show_new_products(
+            callback.message
+        )
+
+    except Exception:
+        logging.exception("New products error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити новинки. "
+            "Спробуй трохи пізніше.",
+            reply_markup=back_menu()
+        )
+
+
+@dp.callback_query(F.data.startswith("newpage:"))
+async def new_page(callback: CallbackQuery):
+    await callback.answer()
+
+    try:
+        if not new_products_ready:
+            await refresh_new_products()
+
+        index = int(
+            callback.data.split(":")[1]
+        )
+
+        await show_new_products(
+            callback.message,
+            index
+        )
+
+    except Exception:
+        logging.exception("New products page error")
+
+        await callback.message.answer(
+            "⚠️ Не вдалося завантажити товар.",
+            reply_markup=back_menu()
+        )
 
 
 @dp.callback_query(F.data == "search")
@@ -655,7 +806,12 @@ async def contact(callback: CallbackQuery):
     )
 
 
-async def show_search(message, products, index=0, edit=False):
+async def show_search(
+    message,
+    products,
+    index=0,
+    edit=False
+):
     index = index % len(products)
     product = products[index]
 
@@ -784,11 +940,25 @@ async def unknown(message: Message):
 
 
 async def on_startup(bot: Bot):
+    global new_products_task
+
     await bot.set_webhook(
         url=f"{BASE_URL.rstrip('/')}/webhook",
         secret_token=SECRET,
         allowed_updates=dp.resolve_used_update_types()
     )
+
+    new_products_task = asyncio.create_task(
+        new_products_worker()
+    )
+
+
+async def on_shutdown():
+    if new_products_task is not None:
+        new_products_task.cancel()
+
+        with suppress(asyncio.CancelledError):
+            await new_products_task
 
 
 async def health(request):
@@ -799,6 +969,7 @@ async def health(request):
 
 def main():
     dp.startup.register(on_startup)
+    dp.shutdown.register(on_shutdown)
 
     app = web.Application()
     app.router.add_get("/", health)
