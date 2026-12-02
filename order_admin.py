@@ -4,6 +4,7 @@ import logging
 import asyncio
 
 from aiogram import Router, F
+from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.exceptions import TelegramBadRequest
 
@@ -14,15 +15,19 @@ from orders import (
     STATUS_TRANSITIONS
 )
 
+
 router = Router()
 
 ADMIN_IDS = {
     int(value.strip())
-    for value in os.getenv("ADMIN_IDS", "").split(",")
+    for value in os.getenv(
+        "ADMIN_IDS", ""
+    ).split(",")
     if value.strip().isdigit()
 }
 
 order_locks = {}
+
 
 ACTION_LABELS = {
     "accepted": "🟡 Прийняти",
@@ -30,6 +35,7 @@ ACTION_LABELS = {
     "completed": "✅ Виконано",
     "cancelled": "❌ Скасувати"
 }
+
 
 CUSTOMER_MESSAGES = {
     "accepted": "🟡 Твоє замовлення №{id} підтверджено!",
@@ -43,7 +49,9 @@ def admin_keyboard(order_id, status="new"):
     kb = InlineKeyboardBuilder()
 
     kb.button(
-        text=ORDER_STATUSES.get(status, status),
+        text=ORDER_STATUSES.get(
+            status, status
+        ),
         callback_data=f"oa:{order_id}:refresh"
     )
 
@@ -63,23 +71,150 @@ def admin_keyboard(order_id, status="new"):
     return kb.as_markup()
 
 
+def preserve_keyboard(message, order):
+    new_keyboard = admin_keyboard(
+        order["id"],
+        order["status"]
+    )
+
+    if not message.reply_markup:
+        return new_keyboard
+
+    prefix = f"oa:{order['id']}:"
+
+    rows = []
+    inserted = False
+
+    for row in message.reply_markup.inline_keyboard:
+
+        status_buttons = [
+            button for button in row
+            if (button.callback_data or "").startswith(
+                prefix
+            )
+        ]
+
+        other_buttons = [
+            button for button in row
+            if not (button.callback_data or "").startswith(
+                prefix
+            )
+        ]
+
+        if status_buttons and not inserted:
+            rows.extend(
+                new_keyboard.inline_keyboard
+            )
+            inserted = True
+
+        if other_buttons:
+            rows.append(other_buttons)
+
+    if not inserted:
+        rows.extend(
+            new_keyboard.inline_keyboard
+        )
+
+    return InlineKeyboardMarkup(
+        inline_keyboard=rows
+    )
+
+
+async def update_current_message(message, order):
+    keyboard = preserve_keyboard(
+        message,
+        order
+    )
+
+    old_text = (
+        message.caption
+        if message.photo
+        else message.text
+    )
+
+    new_text = old_text
+
+    if old_text:
+        lines = old_text.split("\n")
+
+        for index, line in enumerate(lines):
+            if line.startswith("Статус:"):
+                lines[index] = (
+                    "Статус: "
+                    + ORDER_STATUSES.get(
+                        order["status"],
+                        order["status"]
+                    )
+                )
+
+        new_text = "\n".join(lines)
+
+    try:
+        if new_text != old_text:
+
+            if message.photo:
+                await message.edit_caption(
+                    caption=new_text,
+                    reply_markup=keyboard
+                )
+
+            else:
+                await message.edit_text(
+                    new_text,
+                    reply_markup=keyboard
+                )
+
+        else:
+            await message.edit_reply_markup(
+                reply_markup=keyboard
+            )
+
+    except TelegramBadRequest as error:
+        if "message is not modified" not in str(error).lower():
+            logging.warning(
+                "Order %s current message sync failed",
+                order["id"]
+            )
+
+    except Exception:
+        logging.warning(
+            "Order %s current message sync failed",
+            order["id"]
+        )
+
+
 async def sync_admin_messages(bot, order, message):
     order_id = order["id"]
     status = order["status"]
 
     keyboard = admin_keyboard(
-        order_id, status
+        order_id,
+        status
     )
 
     messages = {
-        (item["chat_id"], item["message_id"])
-        for item in (order.get("admin_messages") or [])
+        (
+            item["chat_id"],
+            item["message_id"]
+        )
+        for item in (
+            order.get("admin_messages") or []
+        )
         if item["chat_id"] in ADMIN_IDS
     }
 
     if message and message.chat.id in ADMIN_IDS:
-        messages.add(
-            (message.chat.id, message.message_id)
+
+        await update_current_message(
+            message,
+            order
+        )
+
+        messages.discard(
+            (
+                message.chat.id,
+                message.message_id
+            )
         )
 
     for chat_id, message_id in messages:
@@ -104,6 +239,17 @@ async def sync_admin_messages(bot, order, message):
             )
 
 
+async def safe_answer(callback, text=None):
+    try:
+        await callback.answer(
+            text=text
+        )
+
+    except TelegramBadRequest as error:
+        if "query is too old" not in str(error).lower():
+            raise
+
+
 @router.callback_query(F.data.startswith("oa:"))
 async def manage_order(callback):
 
@@ -123,20 +269,24 @@ async def manage_order(callback):
         order_id = int(order_id)
 
     except (ValueError, TypeError):
-        await callback.answer(
+        await safe_answer(
+            callback,
             "Некоректне замовлення."
         )
         return
 
-    await callback.answer()
+    await safe_answer(callback)
 
     lock = order_locks.setdefault(
-        order_id, asyncio.Lock()
+        order_id,
+        asyncio.Lock()
     )
 
     async with lock:
         try:
-            order = await get_order(order_id)
+            order = await get_order(
+                order_id
+            )
 
             if not order:
                 await callback.message.answer(
@@ -153,7 +303,8 @@ async def manage_order(callback):
                 return
 
             allowed = STATUS_TRANSITIONS.get(
-                order["status"], set()
+                order["status"],
+                set()
             )
 
             if action not in allowed:
@@ -175,7 +326,9 @@ async def manage_order(callback):
             )
 
             if not updated:
-                current = await get_order(order_id)
+                current = await get_order(
+                    order_id
+                )
 
                 if current:
                     await sync_admin_messages(
