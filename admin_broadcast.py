@@ -9,10 +9,13 @@ from aiogram.exceptions import TelegramBadRequest
 
 from admin_stats import fetch_rows
 from broadcast_builder import router as broadcast_builder_router
+from broadcast_audience import router as broadcast_audience_router
 
 
 router = Router()
+
 router.include_router(broadcast_builder_router)
+router.include_router(broadcast_audience_router)
 
 
 ADMIN_IDS = {
