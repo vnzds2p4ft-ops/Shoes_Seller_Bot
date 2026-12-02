@@ -28,6 +28,9 @@ async def _fetch_catalog():
     products = []
 
     for item in root.findall(".//item"):
+        if not products:
+            logging.info("FULL XML ITEM: %r", ET.tostring(item, encoding="unicode"))
+
         sizes = []
 
         for param in item.findall("param"):
