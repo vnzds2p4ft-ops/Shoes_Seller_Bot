@@ -19,6 +19,7 @@ from broadcast_builder import receive_broadcast, is_broadcast_reply
 from broadcast_editor import receive_edit, is_edit_reply
 from broadcast_recovery import recovery_loop
 from aiogram.filters import Command
+from loyalty_cabinet import router as loyalty_router, open_cabinet
 
 from favorites import (
     get_favorites,
@@ -53,6 +54,7 @@ dp.include_router(checkout_router)
 dp.include_router(my_orders_router)
 dp.include_router(admin_panel_router)
 dp.include_router(subscriptions_router)
+dp.include_router(loyalty_router)
 
 dp.message.register(open_admin, Command("admin"))
 dp.message.register(find_order, Command("findorder"))
@@ -150,6 +152,8 @@ def main_menu():
         text="📦 Мої замовлення",
         callback_data="my_orders"
     )
+
+    kb.button(text="💎 Мої бонуси", callback_data="lc:open")
 
     kb.button(
         text="🔔 Сповіщення",
@@ -470,6 +474,13 @@ async def home(callback: CallbackQuery, state: FSMContext):
         "Обирай, що тебе цікавить:",
         reply_markup=main_menu()
     )
+
+
+@dp.callback_query(F.data == "lc:open")
+async def loyalty_entry(callback: CallbackQuery, state: FSMContext):
+    if callback.message and callback.message.chat.type == "private" and callback.message.chat.id == callback.from_user.id:
+        search_users.discard(callback.from_user.id)
+    await open_cabinet(callback, state)
 
 
 @dp.callback_query(F.data == "catalog")
