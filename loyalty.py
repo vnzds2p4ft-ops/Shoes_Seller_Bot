@@ -165,6 +165,35 @@ async def get_personal_discount(user_id: int) -> int:
     return row['discount_percent'] if row['is_active'] else 0
 
 
+async def get_loyalty_statistics(user_id: int) -> dict:
+    """Read customer statistics without changing financial records."""
+    _require_user_id(user_id)
+    result = await _rpc('get_loyalty_statistics', {'p_user_id': user_id}, timeout=15)
+    if (not isinstance(result, dict) or result.get('success') is not True
+            or not _valid_id(result.get('user_id')) or result['user_id'] != user_id):
+        raise ValueError('Invalid loyalty statistics response')
+    statistics = dict(result)
+    for field in ('total_earned', 'total_spent'):
+        raw = statistics.get(field)
+        if not isinstance(raw, (Decimal, int, str)) or isinstance(raw, bool):
+            raise ValueError('Invalid loyalty statistics amount')
+        try:
+            value = Decimal(str(raw))
+            if (not value.is_finite() or value < 0
+                    or value != value.quantize(Decimal('0.01'))):
+                raise ValueError('Invalid loyalty statistics amount')
+        except InvalidOperation:
+            raise ValueError('Invalid loyalty statistics amount') from None
+        statistics[field] = value
+    for field in ('invited_friends', 'successful_referrals'):
+        value = statistics.get(field)
+        if type(value) is not int or not 0 <= value < 2**63:
+            raise ValueError('Invalid referral count')
+    if statistics['successful_referrals'] > statistics['invited_friends']:
+        raise ValueError('Contradictory referral counts')
+    return statistics
+
+
 async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> dict:
     """Read one page of a user's ledger, with a lookahead for navigation."""
     _require_user_id(user_id)
