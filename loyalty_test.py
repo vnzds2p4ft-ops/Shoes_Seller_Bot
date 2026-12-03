@@ -1,7 +1,7 @@
 """Temporary loyalty diagnostics with a restricted test credit."""
 import os
 from aiogram.types import Message
-from loyalty import get_loyalty_account, get_bonus_history, credit_bonus, LoyaltyOutcomeUnknown
+from loyalty import get_loyalty_account, get_bonus_history, credit_bonus, LoyaltyOutcomeUnknown, reconcile_loyalty
 
 TEST_ADMINS = {5243326152, 7852256502}
 EMPTY_HISTORY_USER_ID = 9000000948470001
@@ -20,6 +20,12 @@ async def loyalty_test(message: Message):
     if not allowed(message):
         return
     args = (message.text or '').split()[1:]
+    if args and args[0] == 'reconcile':
+        if args != ['reconcile']:
+            await message.answer('Команда не приймає параметрів.')
+            return
+        await reconciliation_test(message)
+        return
     if args and args[0] == 'credit':
         if args != ['credit']:
             await message.answer('Команда не приймає параметрів.')
@@ -145,4 +151,39 @@ async def credit_test(message: Message):
     except Exception:
         text = ('⚠️ Не вдалося підтвердити нарахування. '
                 'Для перевірки повторіть лише ту саму команду.')
+    await message.answer(text, parse_mode=None)
+
+
+async def reconciliation_test(message: Message):
+    if not allowed(message):
+        return
+    try:
+        r = await reconcile_loyalty(message.from_user.id)
+        text = (
+            '🧪 Діагностика фінансової цілісності\n\n'
+            f'Користувачів: {r["total_users"]}\n'
+            f'Бонусних рахунків: {r["total_accounts"]}\n'
+            f'Активних рахунків: {r["active_accounts"]}\n\n'
+            '💰 Фінансові показники\n'
+            f'Загальний баланс: {r["total_balance"]:.2f} грн\n'
+            f'Зарезервовано: {r["total_reserved"]:.2f} грн\n'
+            f'Доступно: {r["total_available"]:.2f} грн\n'
+            f'Баланс журналу: {r["journal_balance"]:.2f} грн\n'
+            f'Фінансових операцій: {r["journal_operations"]}\n'
+            f'Сума активних резервів: {r["reservations_total"]:.2f} грн\n\n'
+            '🛡 Перевірка цілісності\n'
+            f'Розбіжності балансів: {r["balance_mismatches"]}\n'
+            f'Розбіжності резервів: {r["reserve_mismatches"]}\n'
+            f'Відсутні рахунки: {r["missing_accounts"]}\n'
+            f'Некоректні операції: {r["invalid_journal_rows"]}\n'
+            f'Некоректні резерви: {r["invalid_reservations"]}\n'
+            f'Некоректні баланси: {r["invalid_balances"]}\n'
+            f'Рахунки з розбіжностями: {r["inconsistent_accounts"]}\n'
+            f'Час перевірки (UTC): {r["checked_at"]}\n\n'
+            + ('✅ Фінансова цілісність підтверджена.'
+               if r['is_consistent'] is True
+               else '⚠️ Виявлено розбіжності. Потрібна перевірка в Supabase.')
+        )
+    except Exception:
+        text = '⚠️ Не вдалося виконати фінансову звірку. Цілісність не підтверджено.'
     await message.answer(text, parse_mode=None)
