@@ -1,5 +1,6 @@
 """Private customer loyalty cabinet for SHOESSELLER."""
 import logging
+from decimal import Decimal
 
 from aiogram import F, Router
 from aiogram.enums import ChatType
@@ -36,6 +37,34 @@ async def load_cabinet(user_id: int) -> dict:
     }
 
 
+def format_money(value: Decimal) -> str:
+    """Format validated monetary values without float conversion."""
+    return f"{value:,.2f}".replace(",", " ").replace(".", ",") + " ₴"
+
+
+def cabinet_text(data: dict) -> str:
+    account = data["account"]
+    statistics = data["statistics"]
+    discount = data["discount"]
+    discount_text = f"{discount}% (незабаром)" if discount else "відсутня"
+    cashback_text = "2% (незабаром)" if data["cashback_rate"] else "0%"
+    return (
+        "💎 БОНУСНИЙ КАБІНЕТ\n\n"
+        "Твій стиль — твоя вигода\n\n"
+        "━━━━━━━━━━━━━━━\n\n"
+        f"💳 Доступні бонуси: {format_money(account['available_balance'])}\n"
+        f"🔒 Зарезервовано: {format_money(account['reserved_balance'])}\n\n"
+        f"💰 Кешбек: {cashback_text}\n"
+        f"🏷 Персональна знижка: {discount_text}\n\n"
+        "━━━━━━━━━━━━━━━\n\n"
+        "📊 Твоя статистика\n\n"
+        f"📥 Нараховано: {format_money(statistics['total_earned'])}\n"
+        f"📤 Використано: {format_money(statistics['total_spent'])}\n"
+        f"👥 Запрошено друзів: {statistics['invited_friends']}\n"
+        f"🤝 Успішних запрошень: {statistics['successful_referrals']}"
+    )
+
+
 @router.callback_query(F.data == "lc:open")
 async def open_cabinet(callback: CallbackQuery) -> None:
     message = callback.message
@@ -65,8 +94,4 @@ async def open_cabinet(callback: CallbackQuery) -> None:
             "Звернись до менеджера."
         )
         return
-    await message.answer(
-        "💎 БОНУСНИЙ КАБІНЕТ\n\n"
-        "Твій стиль — твоя вигода\n\n"
-        "Бонусний кабінет готується до запуску."
-    )
+    await message.answer(cabinet_text(data), parse_mode=None)
