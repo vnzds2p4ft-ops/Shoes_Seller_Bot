@@ -1,4 +1,3 @@
-
 import aiohttp
 import hashlib
 import json
@@ -15,6 +14,9 @@ from broadcast_audience import (
 
 
 CONFIRMATION_MINUTES = 10
+
+CLIENT_BROADCASTS_ENABLED = False
+CLIENT_AUDIENCES = {"subscribed", "buyers", "regular", "new"}
 
 
 def confirmation_hash(draft, recipients):
@@ -45,23 +47,29 @@ def confirmation_hash(draft, recipients):
     ).hexdigest()
 
 
+def check_audience(audience):
+    if audience == "test":
+        return
+    if audience not in CLIENT_AUDIENCES:
+        raise ValueError("Невідома аудиторія розсилки.")
+    if not CLIENT_BROADCASTS_ENABLED:
+        raise ValueError("Клієнтські розсилки поки вимкнено.")
+
+
 async def get_test_recipients(draft):
-
     if draft["audience"] != "test":
+        raise ValueError("Це не тестова розсилка.")
+    recipients = await get_recipients("test")
+    return sorted({int(uid) for uid in recipients if int(uid) in ADMIN_IDS})
 
-        raise ValueError(
-            "Клієнтські розсилки поки вимкнено."
-        )
 
-    recipients = await get_recipients(
-        "test"
-    )
-
-    return sorted({
-        int(user_id)
-        for user_id in recipients
-        if int(user_id) in ADMIN_IDS
-    })
+async def get_confirmation_recipients(draft):
+    audience = draft["audience"]
+    check_audience(audience)
+    if audience == "test":
+        return await get_test_recipients(draft)
+    recipients = await get_recipients(audience)
+    return sorted({int(uid) for uid in recipients})
 
 
 async def create_confirmation(
@@ -86,7 +94,7 @@ async def create_confirmation(
             "Чернетка недоступна."
         )
 
-    recipients = await get_test_recipients(
+    recipients = await get_confirmation_recipients(
         draft
     )
 
@@ -124,7 +132,7 @@ async def create_confirmation(
                 "id": f"eq.{draft_id}",
                 "admin_id": f"eq.{admin_id}",
                 "status": "eq.draft",
-                "audience": "eq.test"
+                "audience": f"eq.{draft['audience']}"
             },
             json={
                 "confirmation_token": token,
@@ -146,7 +154,9 @@ async def create_confirmation(
     saved = rows[0]
 
     if (
-        confirmation_hash(
+        saved.get("confirmation_token") != token
+        or saved.get("confirmation_hash") != digest
+        or confirmation_hash(
             saved,
             recipients
         ) != digest
@@ -190,11 +200,7 @@ async def validate_confirmation(
             "або розсилку вже запущено."
         )
 
-    if draft["audience"] != "test":
-
-        raise ValueError(
-            "Клієнтські розсилки поки вимкнено."
-        )
+    check_audience(draft["audience"])
 
     saved_token = draft.get(
         "confirmation_token"
@@ -248,7 +254,7 @@ async def validate_confirmation(
             "Підтвердь розсилку повторно."
         )
 
-    recipients = await get_test_recipients(
+    recipients = await get_confirmation_recipients(
         draft
     )
 
