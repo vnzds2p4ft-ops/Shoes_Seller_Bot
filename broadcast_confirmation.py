@@ -17,180 +17,95 @@ from broadcast_audience import (
 CONFIRMATION_MINUTES = 10
 
 
-router = Router()
+def confirmation_hash(draft, recipients):
 
-
-def recipient_keyboard(draft):
-
-    kb = InlineKeyboardBuilder()
-
-    if draft.get("include_catalog_button"):
-
-        kb.button(
-            text="👟 Перейти до каталогу",
-            callback_data="catalog_home"
+    payload = {
+        "id": int(draft["id"]),
+        "admin_id": int(draft["admin_id"]),
+        "message_text": draft["message_text"],
+        "photo_file_id": draft.get("photo_file_id"),
+        "audience": draft["audience"],
+        "include_catalog_button": bool(
+            draft["include_catalog_button"]
+        ),
+        "recipients": sorted(
+            set(int(user_id) for user_id in recipients)
         )
+    }
 
-    kb.button(
-        text="🔕 Відписатися від розсилок",
-        callback_data="sub:off"
+    serialized = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":")
     )
 
-    kb.adjust(1)
-
-    return kb.as_markup()
-
-
-def preview_keyboard(draft):
-
-    draft_id = draft["id"]
-
-    kb = InlineKeyboardBuilder()
-
-    kb.button(
-        text="🚀 Перейти до підтвердження",
-        callback_data=f"bp:confirm:{draft_id}"
-    )
-
-    kb.button(
-        text="✏️ Змінити повідомлення",
-        callback_data=f"bp:edit:{draft_id}"
-    )
-
-    kb.button(
-        text="👥 Змінити аудиторію",
-        callback_data=f"bb:audience:{draft_id}"
-    )
-
-    catalog_text = (
-        "🔗 Вимкнути кнопку каталогу"
-        if draft.get("include_catalog_button")
-        else "🔗 Увімкнути кнопку каталогу"
-    )
-
-    kb.button(
-        text=catalog_text,
-        callback_data=f"bp:toggle:{draft_id}"
-    )
-
-    kb.button(
-        text="🔄 Оновити передперегляд",
-        callback_data=f"bp:open:{draft_id}"
-    )
-
-    kb.button(
-        text="💾 Зберегти та вийти",
-        callback_data="ap:broadcast"
-    )
-
-    kb.button(
-        text="❌ Скасувати чернетку",
-        callback_data=f"bb:discard:{draft_id}"
-    )
-
-    kb.adjust(1)
-
-    return kb.as_markup()
+    return hashlib.sha256(
+        serialized.encode("utf-8")
+    ).hexdigest()
 
 
-def preview_text(draft, count):
+async def get_test_recipients(draft):
 
-    audience = draft.get(
-        "audience", "test"
-    )
+    if draft["audience"] != "test":
 
-    audience_title = AUDIENCES.get(
-        audience, audience
-    )
-
-    catalog_status = (
-        "увімкнена"
-        if draft.get("include_catalog_button")
-        else "вимкнена"
-    )
-
-    message_format = (
-        "📸 Фото з текстом"
-        if draft.get("photo_file_id")
-        else "📝 Текстове повідомлення"
-    )
-
-    return (
-        "👁 ПЕРЕДПЕРЕГЛЯД РОЗСИЛКИ\n\n"
-        f"Чернетка №{draft['id']}\n\n"
-        f"📋 Формат: {message_format}\n"
-        f"👥 Аудиторія: {audience_title}\n"
-        f"📨 Отримувачів: {count}\n"
-        f"🔗 Кнопка каталогу: {catalog_status}\n"
-        "🔕 Кнопка відписки: увімкнена\n\n"
-        "Розсилку ще не відправлено.\n\n"
-        "Обери наступну дію:"
-    )
-
-
-async def remove_keyboard(message):
-
-    try:
-
-        await message.edit_reply_markup(
-            reply_markup=None
+        raise ValueError(
+            "Клієнтські розсилки поки вимкнено."
         )
-
-    except TelegramBadRequest:
-
-        pass
-
-
-async def send_preview(message, draft):
 
     recipients = await get_recipients(
-        draft.get("audience", "test")
+        "test"
     )
 
-    count = len(recipients)
-
-    await message.answer(
-        "👁 Нижче показано, як виглядатиме "
-        "повідомлення для отримувача."
-    )
-
-    text = draft["message_text"]
-
-    photo = draft.get("photo_file_id")
-
-    keyboard = recipient_keyboard(draft)
-
-    if photo:
-
-        await message.answer_photo(
-            photo=photo,
-            caption=text,
-            reply_markup=keyboard,
-            parse_mode=None
-        )
-
-    else:
-
-        await message.answer(
-            text,
-            reply_markup=keyboard,
-            parse_mode=None
-        )
-
-    await message.answer(
-        preview_text(draft, count),
-        reply_markup=preview_keyboard(draft),
-        parse_mode=None
-    )
-
-    await remove_keyboard(message)
+    return sorted({
+        int(user_id)
+        for user_id in recipients
+        if int(user_id) in ADMIN_IDS
+    })
 
 
-async def update_catalog_button(
+async def create_confirmation(
     draft_id,
-    admin_id,
-    enabled
+    admin_id
 ):
+
+    if admin_id not in ADMIN_IDS:
+
+        raise ValueError(
+            "Доступ заборонено."
+        )
+
+    draft = await get_owned_draft(
+        draft_id,
+        admin_id
+    )
+
+    if not draft:
+
+        raise ValueError(
+            "Чернетка недоступна."
+        )
+
+    recipients = await get_test_recipients(
+        draft
+    )
+
+    if not recipients:
+
+        raise ValueError(
+            "Немає доступних отримувачів."
+        )
+
+    token = secrets.token_hex(8)
+
+    digest = confirmation_hash(
+        draft,
+        recipients
+    )
+
+    created_at = datetime.now(
+        timezone.utc
+    ).isoformat()
 
     url, headers = get_config()
 
@@ -199,8 +114,8 @@ async def update_catalog_button(
     )
 
     async with aiohttp.ClientSession(
-        timeout=timeout,
-        headers=headers
+        headers=headers,
+        timeout=timeout
     ) as session:
 
         async with session.patch(
@@ -208,263 +123,167 @@ async def update_catalog_button(
             params={
                 "id": f"eq.{draft_id}",
                 "admin_id": f"eq.{admin_id}",
-                "status": "eq.draft"
+                "status": "eq.draft",
+                "audience": "eq.test"
             },
             json={
-                "include_catalog_button": enabled
+                "confirmation_token": token,
+                "confirmation_hash": digest,
+                "confirmation_at": created_at
             }
         ) as response:
 
             response.raise_for_status()
 
-            result = await response.json()
+            rows = await response.json()
 
-            return result[0] if result else None
+    if not rows:
 
-
-@router.callback_query(
-    F.data.startswith("bp:open:")
-)
-async def open_preview(callback: CallbackQuery):
-
-    if not await check_admin(callback):
-        return
-
-    await callback.answer()
-
-    try:
-
-        draft_id = int(
-            callback.data.split(":")[-1]
+        raise ValueError(
+            "Чернетка більше недоступна."
         )
 
-        draft = await get_owned_draft(
-            draft_id,
-            callback.from_user.id
+    saved = rows[0]
+
+    if (
+        confirmation_hash(
+            saved,
+            recipients
+        ) != digest
+    ):
+
+        raise ValueError(
+            "Чернетку змінено. "
+            "Підтвердь розсилку повторно."
         )
 
-        if not draft:
-
-            await callback.message.answer(
-                "⚠️ Чернетка недоступна."
-            )
-
-            return
-
-        await send_preview(
-            callback.message,
-            draft
-        )
-
-    except Exception:
-
-        logging.exception(
-            "Broadcast preview error"
-        )
-
-        await callback.message.answer(
-            "⚠️ Не вдалося відкрити передперегляд."
-        )
+    return {
+        "draft": saved,
+        "token": token,
+        "hash": digest,
+        "recipients": recipients,
+        "count": len(recipients)
+    }
 
 
-@router.callback_query(
-    F.data.startswith("bp:toggle:")
-)
-async def toggle_catalog(callback: CallbackQuery):
-
-    if not await check_admin(callback):
-        return
-
-    await callback.answer()
-
-    try:
-
-        draft_id = int(
-            callback.data.split(":")[-1]
-        )
-
-        draft = await get_owned_draft(
-            draft_id,
-            callback.from_user.id
-        )
-
-        if not draft:
-
-            await callback.message.answer(
-                "⚠️ Чернетка недоступна."
-            )
-
-            return
-
-        enabled = not draft.get(
-            "include_catalog_button", True
-        )
-
-        updated = await update_catalog_button(
-            draft_id,
-            callback.from_user.id,
-            enabled
-        )
-
-        if not updated:
-
-            await callback.message.answer(
-                "⚠️ Чернетка недоступна."
-            )
-
-            return
-
-        await send_preview(
-            callback.message,
-            updated
-        )
-
-    except Exception:
-
-        logging.exception(
-            "Broadcast catalog toggle error"
-        )
-
-        await callback.message.answer(
-            "⚠️ Не вдалося підтвердити "
-            "зміну налаштувань."
-        )
-
-
-def confirmation_keyboard(draft_id, token):
-
-    kb = InlineKeyboardBuilder()
-
-    kb.button(
-        text="🚀 Надіслати розсилку",
-        callback_data=f"bs:send:{draft_id}:{token}"
-    )
-
-    kb.button(
-        text="⬅️ До передперегляду",
-        callback_data=f"bp:open:{draft_id}"
-    )
-
-    kb.button(
-        text="❌ Скасувати розсилку",
-        callback_data=f"bb:discard:{draft_id}"
-    )
-
-    kb.adjust(1)
-
-    return kb.as_markup()
-
-
-@router.callback_query(
-    F.data.startswith("bp:confirm:")
-)
-async def confirm_broadcast(
-    callback: CallbackQuery
+async def validate_confirmation(
+    draft_id,
+    admin_id,
+    token
 ):
 
-    if not await check_admin(callback):
-        return
+    if admin_id not in ADMIN_IDS:
 
-    await callback.answer()
-
-    try:
-
-        draft_id = int(
-            callback.data.split(":")[-1]
+        raise ValueError(
+            "Доступ заборонено."
         )
 
-        confirmation = await create_confirmation(
-            draft_id,
-            callback.from_user.id
-        )
-
-        draft = confirmation["draft"]
-
-        count = confirmation["count"]
-
-        token = confirmation["token"]
-
-        catalog = (
-            "Так"
-            if draft.get("include_catalog_button")
-            else "Ні"
-        )
-
-        text = (
-            "⚠️ ПІДТВЕРДЖЕННЯ РОЗСИЛКИ\n\n"
-            f"Розсилка №{draft_id}\n\n"
-            "🧪 Аудиторія: Тестова розсилка\n"
-            f"👥 Отримувачів: {count}\n"
-            f"👟 Кнопка каталогу: {catalog}\n"
-            "🔕 Кнопка відписки: Так\n\n"
-            "Повідомлення буде надіслано "
-            "лише адміністраторам.\n\n"
-            "Клієнтські розсилки вимкнено.\n\n"
-            "⏳ Підтвердження дійсне 10 хвилин.\n\n"
-            "Підтверджуєш відправлення?"
-        )
-
-        # Show the exact snapshot bound to the confirmation token.
-        await remove_keyboard(callback.message)
-
-        await callback.message.answer(
-            "👁 АКТУАЛЬНЕ ПОВІДОМЛЕННЯ РОЗСИЛКИ\n\n"
-            "Перевір текст і фото нижче перед відправленням."
-        )
-
-        if draft.get("photo_file_id"):
-            await callback.message.answer_photo(
-                photo=draft["photo_file_id"],
-                caption=draft["message_text"],
-                parse_mode=None
-            )
-        else:
-            await callback.message.answer(
-                draft["message_text"],
-                parse_mode=None
-            )
-
-        await callback.message.answer(
-            text,
-            reply_markup=confirmation_keyboard(
-                draft_id,
-                token
-            ),
-            parse_mode=None
-        )
-
-    except ValueError as error:
-
-        await callback.message.answer(
-            f"⚠️ {error}",
-            parse_mode=None
-        )
-
-    except Exception:
-
-        logging.exception(
-            "Broadcast confirmation error"
-        )
-
-        await callback.message.answer(
-            "⚠️ Не вдалося підтвердити "
-            "розсилку. Спробуй ще раз."
-        )
-
-
-@router.callback_query(
-    F.data.startswith("bp:send:")
-)
-async def send_placeholder(
-    callback: CallbackQuery
-):
-
-    if not await check_admin(callback):
-        return
-
-    await callback.answer(
-        "⚠️ Це підтвердження застаріло. "
-        "Відкрий чернетку та підтвердь "
-        "розсилку повторно.",
-        show_alert=True
+    draft = await get_owned_draft(
+        draft_id,
+        admin_id
     )
+
+    if not draft:
+
+        raise ValueError(
+            "Чернетка недоступна "
+            "або розсилку вже запущено."
+        )
+
+    if draft["audience"] != "test":
+
+        raise ValueError(
+            "Клієнтські розсилки поки вимкнено."
+        )
+
+    saved_token = draft.get(
+        "confirmation_token"
+    )
+
+    if not saved_token or not token:
+
+        raise ValueError(
+            "Підтвердження недійсне."
+        )
+
+    if not secrets.compare_digest(
+        saved_token,
+        token
+    ):
+
+        raise ValueError(
+            "Підтвердження застаріло. "
+            "Підтвердь розсилку повторно."
+        )
+
+    confirmation_at = draft.get(
+        "confirmation_at"
+    )
+
+    if not confirmation_at:
+
+        raise ValueError(
+            "Підтвердження відсутнє."
+        )
+
+    confirmed = datetime.fromisoformat(
+        confirmation_at.replace(
+            "Z",
+            "+00:00"
+        )
+    )
+
+    elapsed = (
+        datetime.now(timezone.utc)
+        - confirmed
+    ).total_seconds()
+
+    if (
+        elapsed < 0
+        or elapsed >= CONFIRMATION_MINUTES * 60
+    ):
+
+        raise ValueError(
+            "Час підтвердження минув. "
+            "Підтвердь розсилку повторно."
+        )
+
+    recipients = await get_test_recipients(
+        draft
+    )
+
+    if not recipients:
+
+        raise ValueError(
+            "Немає доступних отримувачів."
+        )
+
+    digest = confirmation_hash(
+        draft,
+        recipients
+    )
+
+    saved_hash = draft.get(
+        "confirmation_hash"
+    )
+
+    if (
+        not saved_hash
+        or not secrets.compare_digest(
+            saved_hash,
+            digest
+        )
+    ):
+
+        raise ValueError(
+            "Повідомлення або аудиторію змінено. "
+            "Підтвердь розсилку повторно."
+        )
+
+    return {
+        "draft": draft,
+        "token": token,
+        "hash": digest,
+        "recipients": recipients,
+        "count": len(recipients)
+    }
