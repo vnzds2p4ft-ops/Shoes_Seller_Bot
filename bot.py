@@ -444,7 +444,7 @@ async def show_product(
             )
 
 
-@dp.message(CommandStart())
+@dp.message(CommandStart(), F.chat.type == "private")
 async def start(message: Message, state: FSMContext):
     await state.clear()
     search_users.discard(message.from_user.id)
