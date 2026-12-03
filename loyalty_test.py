@@ -4,7 +4,7 @@ from aiogram.types import Message
 from loyalty import get_loyalty_account, get_bonus_history
 
 TEST_ADMINS = {5243326152, 7852256502}
-EMPTY_HISTORY_USER_ID = -948470001
+EMPTY_HISTORY_USER_ID = 9000000948470001
 
 
 def allowed(message: Message) -> bool:
