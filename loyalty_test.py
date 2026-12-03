@@ -4,6 +4,7 @@ from aiogram.types import Message
 from loyalty import get_loyalty_account, get_bonus_history
 
 TEST_ADMINS = {5243326152, 7852256502}
+EMPTY_HISTORY_USER_ID = -948470001
 
 
 def allowed(message: Message) -> bool:
@@ -19,6 +20,9 @@ async def loyalty_test(message: Message):
     args = (message.text or '').split()[1:]
     if args and args[0] == 'history':
         await history_test(message, args[1:])
+        return
+    if args == ['history_empty']:
+        await empty_history_test(message)
         return
     if args == ['missing']:
         try:
@@ -77,4 +81,31 @@ async def history_test(message: Message, args: list[str]):
         text = '\n'.join(lines)
     except Exception:
         text = '⚠️ Не вдалося отримати історію бонусів.'
+    await message.answer(text, parse_mode=None)
+
+
+async def empty_history_test(message: Message):
+    if not allowed(message):
+        return
+    try:
+        account = await get_loyalty_account(EMPTY_HISTORY_USER_ID)
+        if account is None:
+            await message.answer('⚠️ FAIL: тестовий бонусний рахунок відсутній.')
+            return
+        result = await get_bonus_history(EMPTY_HISTORY_USER_ID, limit=5, offset=0)
+        if (result['items'] != [] or result['has_previous'] is not False
+                or result['has_next'] is not False):
+            text = '⚠️ FAIL: історія або ознаки сторінок не відповідають очікуванням.'
+        else:
+            text = (
+                '🧪 Діагностика порожньої історії\n\n'
+                'Сторінка: 1\n'
+                'Операцій: 0\n'
+                'Історія бонусних операцій відсутня.\n\n'
+                'Попередня сторінка: ні\n'
+                'Наступна сторінка: ні\n\n'
+                '✅ PASS: порожню історію оброблено коректно.'
+            )
+    except Exception:
+        text = '⚠️ FAIL: не вдалося перевірити порожню історію.'
     await message.answer(text, parse_mode=None)
