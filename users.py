@@ -1,41 +1,26 @@
 
-import os
 import logging
 import aiohttp
 
 from datetime import datetime, timezone
-from loyalty import ensure_loyalty_account
-
-
-SUPABASE_URL = os.getenv(
-    "SUPABASE_URL", ""
-).rstrip("/")
-
-SUPABASE_KEY = os.getenv(
-    "SUPABASE_KEY", ""
-)
-
-if SUPABASE_URL.endswith("/rest/v1"):
-    SUPABASE_URL = SUPABASE_URL[:-8]
+from loyalty import ensure_loyalty_account, get_config
 
 
 async def register_user(user):
     if not user or user.is_bot:
         return False
 
-    if not SUPABASE_URL or not SUPABASE_KEY:
+    if type(user.id) is not int or not 0 < user.id < 2**63:
         return False
 
-    url = f"{SUPABASE_URL}/rest/v1/bot_users"
+    try:
+        account_url, headers = get_config()
+    except ValueError:
+        logging.warning("Invalid Supabase configuration")
+        return False
 
-    headers = {
-        "apikey": SUPABASE_KEY,
-        "Content-Type": "application/json",
-        "Prefer": (
-            "resolution=merge-duplicates,"
-            "return=minimal"
-        )
-    }
+    url = account_url.rsplit('/', 1)[0] + '/bot_users'
+    headers['Prefer'] = 'resolution=merge-duplicates,return=minimal'
 
     data = {
         "user_id": user.id,
@@ -61,12 +46,15 @@ async def register_user(user):
             async with session.post(
                 url,
                 json=data,
+                allow_redirects=False,
                 params={
                     "on_conflict": "user_id"
                 }
             ) as response:
 
-                response.raise_for_status()
+                if not 200 <= response.status < 300:
+                    logging.warning("User registration HTTP failure: %s", response.status)
+                    return False
 
         await ensure_loyalty_account(user.id)
         return True
