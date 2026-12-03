@@ -15,7 +15,7 @@ from broadcast_audience import (
 
 CONFIRMATION_MINUTES = 10
 
-CLIENT_BROADCASTS_ENABLED = False
+CLIENT_BROADCAST_MODE = "disabled"
 CLIENT_AUDIENCES = {"subscribed", "buyers", "regular", "new"}
 
 
@@ -52,7 +52,7 @@ def check_audience(audience):
         return
     if audience not in CLIENT_AUDIENCES:
         raise ValueError("Невідома аудиторія розсилки.")
-    if not CLIENT_BROADCASTS_ENABLED:
+    if CLIENT_BROADCAST_MODE not in {"admin_only", "enabled"}:
         raise ValueError("Клієнтські розсилки поки вимкнено.")
 
 
@@ -69,7 +69,12 @@ async def get_confirmation_recipients(draft):
     if audience == "test":
         return await get_test_recipients(draft)
     recipients = await get_recipients(audience)
-    return sorted({int(uid) for uid in recipients})
+    recipients = {int(uid) for uid in recipients}
+    if CLIENT_BROADCAST_MODE == "admin_only":
+        recipients.intersection_update(ADMIN_IDS)
+    elif CLIENT_BROADCAST_MODE != "enabled":
+        raise ValueError("Клієнтські розсилки поки вимкнено.")
+    return sorted(recipients)
 
 
 async def create_confirmation(
