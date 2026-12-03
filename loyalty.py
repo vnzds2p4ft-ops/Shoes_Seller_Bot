@@ -202,7 +202,7 @@ async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> di
     if type(offset) is not int or offset < 0:
         raise ValueError('Invalid history offset')
     url, headers = get_config()
-    url = url.rsplit('/', 1)[0] + '/bonus_transactions'
+    url = url.rsplit('/', 1)[0] + '/loyalty_visible_transactions'
     params = {
         'user_id': f'eq.{user_id}',
         'select': 'id,user_id,order_id,operation_type,amount,balance_after,description,created_at',
