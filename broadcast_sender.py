@@ -202,27 +202,21 @@ async def update_recipient(
 
 
 async def check_recipient_eligibility(user_id, draft):
-    """Return (allowed, reason); database errors propagate, never allow on error."""
+    """Check current consent through Supabase; fail closed on errors."""
     audience = draft.get("audience")
     if audience == "test":
         return (True, None) if user_id in ADMIN_IDS else (False, "Недозволений отримувач")
     if audience not in {"subscribed", "buyers", "regular", "new"}:
         return False, "Невідома аудиторія"
-    rows = await database_request(
-        "GET", "bot_users",
-        params={"user_id": f"eq.{user_id}",
-                "select": "user_id,broadcast_subscribed,is_blocked", "limit": 1}
+    allowed = await database_request(
+        "POST", "rpc/can_receive_broadcast",
+        data={"p_user_id": user_id}
     )
-    if not isinstance(rows, list):
-        raise RuntimeError("Invalid recipient lookup response")
-    if not rows:
-        return False, "Користувача не знайдено"
-    user = rows[0]
-    if user.get("is_blocked") is not False:
-        return False, "Користувач недоступний"
-    if user.get("broadcast_subscribed") is not True:
-        return False, "Користувач не підписаний на розсилки"
-    return True, None
+    if allowed is True:
+        return True, None
+    if allowed is False:
+        return False, "Користувач не підписаний або недоступний"
+    raise RuntimeError("Invalid eligibility RPC response")
 
 
 async def mark_blocked(user_id):
