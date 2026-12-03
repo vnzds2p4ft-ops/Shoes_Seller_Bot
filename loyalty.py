@@ -131,6 +131,40 @@ def _validate_account(row: dict, user_id: int) -> dict:
     return account
 
 
+async def get_personal_discount(user_id: int) -> int:
+    """Read the current discount; zero means no active discount."""
+    _require_user_id(user_id)
+    url, headers = get_config()
+    url = url.rsplit('/', 1)[0] + '/personal_discounts'
+    params = {
+        'user_id': f'eq.{user_id}',
+        'select': 'user_id,discount_percent,is_active,expires_at',
+        'limit': '2',
+    }
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+        async with session.get(url, headers=headers, params=params, allow_redirects=False) as response:
+            _check_response(response)
+            rows = await response.json()
+    if not isinstance(rows, list) or len(rows) > 1:
+        raise ValueError('Invalid personal discount response')
+    if not rows:
+        return 0
+    row = rows[0]
+    if (not isinstance(row, dict) or not _valid_id(row.get('user_id'))
+            or row['user_id'] != user_id or type(row.get('is_active')) is not bool
+            or type(row.get('discount_percent')) is not int
+            or row['discount_percent'] not in (5, 7, 10, 12)
+            or 'expires_at' not in row):
+        raise ValueError('Invalid personal discount response')
+    expires = row['expires_at']
+    if expires is not None:
+        if not _valid_timestamp(expires):
+            raise ValueError('Invalid discount expiry')
+        if datetime.fromisoformat(expires.replace('Z', '+00:00')) <= datetime.now(timezone.utc):
+            return 0
+    return row['discount_percent'] if row['is_active'] else 0
+
+
 async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> dict:
     """Read one page of a user's ledger, with a lookahead for navigation."""
     _require_user_id(user_id)
