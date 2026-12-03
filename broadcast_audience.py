@@ -87,6 +87,21 @@ def is_new_user(user):
 
 async def get_audiences():
 
+    # Import at runtime: confirmation imports this module.
+    from broadcast_confirmation import CLIENT_BROADCAST_MODE
+
+    allowed_rows = await fetch_rows(
+        "broadcast_test_users", "user_id", "user_id.asc"
+    )
+    allowed_ids = ADMIN_IDS & {
+        int(row["user_id"]) for row in allowed_rows
+    }
+    client_ids = (
+        allowed_ids
+        if CLIENT_BROADCAST_MODE in {"admin_only", "enabled"}
+        else set()
+    )
+
     users = await fetch_rows(
         "bot_users",
         "user_id,first_seen,"
@@ -114,7 +129,7 @@ async def get_audiences():
 
     audiences = {
         "test": sorted(
-            ADMIN_IDS - blocked_ids
+            allowed_ids - blocked_ids
         ),
         "subscribed": [],
         "buyers": [],
@@ -135,6 +150,9 @@ async def get_audiences():
         user_id = int(
             user["user_id"]
         )
+
+        if user_id not in client_ids:
+            continue
 
         audiences["subscribed"].append(
             user_id
@@ -313,20 +331,6 @@ def settings_keyboard(draft_id):
         text="👥 Змінити аудиторію",
         callback_data=f"bb:audience:{draft_id}"
     )
-
-    kb.button(
-        text="💾 Зберегти та вийти",
-        callback_data="ap:broadcast"
-    )
-
-    kb.button(
-        text="❌ Скасувати чернетку",
-        callback_data=f"bb:discard:{draft_id}"
-    )
-
-    kb.adjust(1)
-
-    return kb.as_markup()
 
     kb.button(
         text="💾 Зберегти та вийти",
