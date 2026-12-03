@@ -20,10 +20,13 @@ class UserMiddleware(BaseMiddleware):
         data
     ):
         user = None
+        force_update = False
 
         if isinstance(event, Message):
             if event.chat.type == "private":
                 user = event.from_user
+                parts = (event.text or "").split(maxsplit=1)
+                force_update = bool(parts and parts[0].split("@", 1)[0] == "/start")
 
         elif isinstance(event, CallbackQuery):
             if (
@@ -40,7 +43,8 @@ class UserMiddleware(BaseMiddleware):
             )
 
             if (
-                last_update is None
+                force_update
+                or last_update is None
                 or now - last_update >= self.interval
             ):
                 self.last_updates[user.id] = now
