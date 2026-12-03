@@ -1,7 +1,7 @@
 """Temporary read-only loyalty diagnostics."""
 import os
 from aiogram.types import Message
-from loyalty import get_loyalty_account
+from loyalty import get_loyalty_account, get_bonus_history
 
 TEST_ADMINS = {5243326152, 7852256502}
 
@@ -16,7 +16,11 @@ def allowed(message: Message) -> bool:
 async def loyalty_test(message: Message):
     if not allowed(message):
         return
-    if (message.text or '').split()[1:] == ['missing']:
+    args = (message.text or '').split()[1:]
+    if args and args[0] == 'history':
+        await history_test(message, args[1:])
+        return
+    if args == ['missing']:
         try:
             missing = await get_loyalty_account(-948380001)
             text = ('✅ PASS: бонусний рахунок відсутній.' if missing is None
@@ -42,3 +46,35 @@ async def loyalty_test(message: Message):
     except Exception:
         text = '⚠️ Не вдалося отримати бонусний рахунок. Баланс не підтверджено.'
     await message.answer(text)
+
+
+async def history_test(message: Message, args: list[str]):
+    if not allowed(message):
+        return
+    if args and (len(args) != 1 or not args[0].isascii()
+                 or not args[0].isdigit() or len(args[0]) > 4
+                 or not 1 <= int(args[0]) <= 1000):
+        await message.answer('Вкажіть сторінку від 1 до 1000.')
+        return
+    page = int(args[0]) if args else 1
+    try:
+        result = await get_bonus_history(message.from_user.id, limit=5,
+                                         offset=(page - 1) * 5)
+        items = result['items']
+        lines = ['🧪 Діагностика історії бонусів', '',
+                 f'Сторінка: {page}', f'Операцій: {len(items)}']
+        if not items:
+            lines.append('На цій сторінці немає операцій.')
+        for item in items:
+            lines.extend(['', f'Операція №{item["id"]}',
+                          f'Тип: {item["operation_type"]}',
+                          f'Сума: {item["amount"]:+.2f} грн',
+                          f'Баланс після операції: {item["balance_after"]:.2f} грн',
+                          f'Дата (UTC): {item["created_at"]}'])
+        lines.extend(['', 'Попередня сторінка: ' + ('так' if result['has_previous'] else 'ні'),
+                      'Наступна сторінка: ' + ('так' if result['has_next'] else 'ні'),
+                      '✅ Історію отримано через Python.'])
+        text = '\n'.join(lines)
+    except Exception:
+        text = '⚠️ Не вдалося отримати історію бонусів.'
+    await message.answer(text, parse_mode=None)
