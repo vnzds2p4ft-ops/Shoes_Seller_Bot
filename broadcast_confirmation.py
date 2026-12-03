@@ -15,7 +15,7 @@ from broadcast_audience import (
 
 CONFIRMATION_MINUTES = 10
 
-CLIENT_BROADCAST_MODE = "disabled"
+CLIENT_BROADCAST_MODE = "admin_only"
 CLIENT_AUDIENCES = {"subscribed", "buyers", "regular", "new"}
 
 
