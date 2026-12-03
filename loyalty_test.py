@@ -16,6 +16,15 @@ def allowed(message: Message) -> bool:
 async def loyalty_test(message: Message):
     if not allowed(message):
         return
+    if (message.text or '').split()[1:] == ['missing']:
+        try:
+            missing = await get_loyalty_account(-948380001)
+            text = ('✅ PASS: бонусний рахунок відсутній.' if missing is None
+                    else '⚠️ FAIL: тестовий рахунок існує.')
+        except Exception:
+            text = '⚠️ FAIL: не вдалося перевірити відсутність рахунку.'
+        await message.answer(text)
+        return
     try:
         account = await get_loyalty_account(message.from_user.id)
         if account is None:
