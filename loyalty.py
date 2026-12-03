@@ -194,13 +194,15 @@ async def get_loyalty_statistics(user_id: int) -> dict:
     return statistics
 
 
-async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> dict:
+async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0, category: str = "all") -> dict:
     """Read one page of a user's ledger, with a lookahead for navigation."""
     _require_user_id(user_id)
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError('Invalid history limit')
     if type(offset) is not int or offset < 0:
         raise ValueError('Invalid history offset')
+    if category not in ("all", "plus", "minus"):
+        raise ValueError("Invalid history category")
     url, headers = get_config()
     url = url.rsplit('/', 1)[0] + '/loyalty_visible_transactions'
     params = {
@@ -210,6 +212,8 @@ async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> di
         'limit': str(limit + 1),
         'offset': str(offset),
     }
+    if category != "all":
+        params["amount"] = "gt.0" if category == "plus" else "lt.0"
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
         async with session.get(url, headers=headers, params=params, allow_redirects=False) as response:
             _check_response(response)
@@ -241,6 +245,10 @@ async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> di
             raise ValueError('Invalid bonus history amount')
         if (item['amount'] > 0) != (operation in POSITIVE_OPERATIONS):
             raise ValueError('Invalid bonus operation direction')
+        if category != "all" and (item["amount"] > 0) != (category == "plus"):
+            raise ValueError("Invalid history filter response")
+        if item.get("order_id") is not None and not _valid_id(item["order_id"]):
+            raise ValueError("Invalid order ID")
         items.append(item)
     return {'items': items[:limit], 'has_next': len(items) > limit,
             'has_previous': offset > 0, 'offset': offset, 'limit': limit}
