@@ -25,7 +25,10 @@ from broadcast_confirmation import validate_confirmation
 
 router = Router()
 
-SEND_DELAY = 0.15
+SEND_INTERVAL = 0.2
+_send_lock = asyncio.Lock()
+_next_send_at = 0.0
+_pause_until = 0.0
 
 active_broadcasts = set()
 
@@ -254,6 +257,21 @@ def recipient_keyboard(draft):
     return kb.as_markup()
 
 
+async def wait_for_send_slot(stop_event):
+    """Called under the shared lock; use a monotonic clock."""
+    loop = asyncio.get_running_loop()
+    while True:
+        if stop_event.is_set():
+            raise WorkerLeaseLost("Worker stopped before send slot")
+        delay = max(_next_send_at, _pause_until) - loop.time()
+        if delay <= 0:
+            return
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=delay)
+        except asyncio.TimeoutError:
+            pass
+
+
 async def deliver_message(
     bot,
     user_id,
@@ -272,106 +290,93 @@ async def deliver_message(
 
     keyboard = recipient_keyboard(draft)
 
+    global _next_send_at, _pause_until
+
     for attempt in range(2):
+        async with _send_lock:
+            await wait_for_send_slot(stop_event)
 
-        await ensure_worker(
-            broadcast_id,
-            stop_event
-        )
-
-        try:
-            allowed, reason = await check_recipient_eligibility(
-                user_id, draft
+            await ensure_worker(
+                broadcast_id,
+                stop_event
             )
-        except Exception:
-            logging.exception("Recipient eligibility check failed")
-            return "skipped", "Не вдалося перевірити підписку"
 
-        if not allowed:
-            return "skipped", reason
-
-        if stop_event.is_set():
-            raise WorkerLeaseLost("Worker stopped before delivery")
-
-        try:
-
-            if draft.get("photo_file_id"):
-
-                await asyncio.wait_for(
-                    bot.send_photo(
-                        chat_id=user_id,
-                        photo=draft["photo_file_id"],
-                        caption=draft["message_text"],
-                        reply_markup=keyboard,
-                        parse_mode=None
-                    ),
-                    timeout=45
+            try:
+                allowed, reason = await check_recipient_eligibility(
+                    user_id, draft
                 )
+            except Exception:
+                logging.exception("Recipient eligibility check failed")
+                return "skipped", "Не вдалося перевірити підписку"
 
-            else:
+            if not allowed:
+                return "skipped", reason
 
-                await asyncio.wait_for(
-                    bot.send_message(
-                        chat_id=user_id,
-                        text=draft["message_text"],
-                        reply_markup=keyboard,
-                        parse_mode=None
-                    ),
-                    timeout=45
-                )
+            if stop_event.is_set():
+                raise WorkerLeaseLost("Worker stopped before delivery")
 
-            return "sent", None
+            _next_send_at = asyncio.get_running_loop().time() + SEND_INTERVAL
 
-        except TelegramRetryAfter as error:
+            try:
 
-            if (
-                attempt == 0
-                and error.retry_after <= 30
-            ):
-
-                try:
+                if draft.get("photo_file_id"):
 
                     await asyncio.wait_for(
-                        stop_event.wait(),
-                        timeout=error.retry_after + 1
+                        bot.send_photo(
+                            chat_id=user_id,
+                            photo=draft["photo_file_id"],
+                            caption=draft["message_text"],
+                            reply_markup=keyboard,
+                            parse_mode=None
+                        ),
+                        timeout=45
                     )
 
-                except asyncio.TimeoutError:
+                else:
 
-                    pass
-
-                if stop_event.is_set():
-
-                    raise WorkerLeaseLost(
-                        "Worker stopped during retry delay"
+                    await asyncio.wait_for(
+                        bot.send_message(
+                            chat_id=user_id,
+                            text=draft["message_text"],
+                            reply_markup=keyboard,
+                            parse_mode=None
+                        ),
+                        timeout=45
                     )
 
-                continue
+                return "sent", None
 
-            return "failed", str(error)
+            except TelegramRetryAfter as error:
+                _pause_until = max(
+                    _pause_until,
+                    asyncio.get_running_loop().time() + error.retry_after + 1
+                )
+                if attempt == 0 and error.retry_after <= 30:
+                    continue
+                return "failed", str(error)
 
-        except TelegramForbiddenError as error:
+            except TelegramForbiddenError as error:
 
-            return "blocked", str(error)
+                return "blocked", str(error)
 
-        except TelegramBadRequest as error:
+            except TelegramBadRequest as error:
 
-            return "failed", str(error)
+                return "failed", str(error)
 
-        except asyncio.CancelledError:
+            except asyncio.CancelledError:
 
-            raise
+                raise
 
-        except Exception:
+            except Exception:
 
-            logging.exception(
-                "Uncertain broadcast delivery"
-            )
+                logging.exception(
+                    "Uncertain broadcast delivery"
+                )
 
-            return (
-                "unknown",
-                "Delivery result is uncertain"
-            )
+                return (
+                    "unknown",
+                    "Delivery result is uncertain"
+                )
 
     return "failed", "Retry limit reached"
 
@@ -563,7 +568,6 @@ async def process_broadcast(
                             "Blocked user update error"
                         )
 
-                await asyncio.sleep(SEND_DELAY)
 
         except WorkerLeaseLost:
 
