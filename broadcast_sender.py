@@ -20,6 +20,7 @@ from broadcast_builder import (
 )
 
 from broadcast_audience import check_admin
+import broadcast_confirmation as confirmation_module
 from broadcast_confirmation import validate_confirmation
 
 
@@ -128,22 +129,15 @@ async def start_broadcast(
     confirmation
 ):
 
-    if confirmation["draft"].get("audience") != "test":
+    audience = confirmation["draft"].get("audience")
+    if not audience_allowed(audience):
         raise ValueError("Клієнтські розсилки поки вимкнено.")
 
     recipients = confirmation["recipients"]
-
     if not recipients:
         return False
-
-    if any(
-        user_id not in ADMIN_IDS
-        for user_id in recipients
-    ):
-
-        raise ValueError(
-            "Недозволені отримувачі."
-        )
+    if admin_id not in ADMIN_IDS or any(uid not in ADMIN_IDS for uid in recipients):
+        raise ValueError("Недозволені отримувачі.")
 
     result = await database_request(
         "POST",
@@ -204,13 +198,39 @@ async def update_recipient(
         raise WorkerLeaseLost("Recipient update rejected")
 
 
-async def check_recipient_eligibility(user_id, draft):
-    """Check current consent through Supabase; fail closed on errors."""
-    audience = draft.get("audience")
+def audience_allowed(audience):
     if audience == "test":
-        return (True, None) if user_id in ADMIN_IDS else (False, "Недозволений отримувач")
-    if audience not in {"subscribed", "buyers", "regular", "new"}:
-        return False, "Невідома аудиторія"
+        return True
+    return (
+        audience in {"subscribed", "buyers", "regular", "new"}
+        and getattr(confirmation_module, "CLIENT_BROADCAST_MODE", "disabled")
+        in {"admin_only", "enabled"}
+    )
+
+
+def audience_label(audience):
+    return {
+        "test": "🧪 Тестова розсилка",
+        "subscribed": "🧪 Клієнтський тест — Всі підписані",
+        "buyers": "🧪 Клієнтський тест — Покупці",
+        "regular": "🧪 Клієнтський тест — Постійні покупці",
+        "new": "🧪 Клієнтський тест — Нові користувачі",
+    }.get(audience, "Невідома аудиторія")
+
+
+async def check_recipient_eligibility(user_id, draft):
+    """Fail closed; both Python and database allowlists remain mandatory."""
+    audience = draft.get("audience")
+    if not audience_allowed(audience) or user_id not in ADMIN_IDS:
+        return False, "Недозволений отримувач або режим"
+    rows = await database_request(
+        "GET", "broadcast_test_users",
+        params={"user_id": f"eq.{user_id}", "select": "user_id", "limit": 1}
+    )
+    if not isinstance(rows, list) or len(rows) != 1 or rows[0].get("user_id") != user_id:
+        return False, "Отримувач відсутній у тестовому списку"
+    if audience == "test":
+        return True, None
     allowed = await database_request(
         "POST", "rpc/can_receive_broadcast",
         data={"p_user_id": user_id}
@@ -279,12 +299,8 @@ async def deliver_message(
     stop_event
 ):
 
-    if draft.get("audience") != "test" or user_id not in ADMIN_IDS:
-
-        return (
-            "failed",
-            "Recipient is not an administrator"
-        )
+    if not audience_allowed(draft.get("audience")) or user_id not in ADMIN_IDS:
+        return "skipped", "Недозволений отримувач або режим"
 
     broadcast_id = int(draft["id"])
 
@@ -426,7 +442,8 @@ def report_text(
     broadcast_id,
     total,
     counts,
-    status
+    status,
+    audience="test"
 ):
 
     percent = round(
@@ -453,7 +470,7 @@ def report_text(
     return (
         f"{title}\n\n"
         f"Розсилка №{broadcast_id}\n"
-        "🧪 Тестова розсилка\n\n"
+        f"{audience_label(audience)}\n\n"
         f"👥 Отримувачів: {total}\n"
         f"✅ Надіслано: {counts['sent']}\n"
         f"❌ Помилки: {counts['failed']}\n"
@@ -701,7 +718,8 @@ async def process_broadcast(
             broadcast_id,
             len(recipients),
             report_counts,
-            final_status
+            final_status,
+            draft.get("audience")
         ),
         reply_markup=report_keyboard()
     )
@@ -781,7 +799,7 @@ async def send_broadcast(
             await callback.message.edit_text(
                 "📨 РОЗСИЛКУ ЗАПУЩЕНО\n\n"
                 f"Розсилка №{draft_id}\n"
-                "🧪 Тестова розсилка\n"
+                f"{audience_label(confirmation['draft'].get('audience'))}\n"
                 f"Отримувачів: "
                 f"{confirmation['count']}\n\n"
                 "⏳ Очікуй підсумковий звіт.",
