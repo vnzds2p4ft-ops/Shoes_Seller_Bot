@@ -4,6 +4,7 @@ import logging
 import aiohttp
 
 from datetime import datetime, timezone
+from loyalty import ensure_loyalty_account
 
 
 SUPABASE_URL = os.getenv(
@@ -67,11 +68,12 @@ async def register_user(user):
 
                 response.raise_for_status()
 
-                return True
+        await ensure_loyalty_account(user.id)
+        return True
 
     except Exception:
         logging.warning(
-            "User registration failed"
+            "User or loyalty account registration failed"
         )
 
         return False
