@@ -18,6 +18,7 @@ from subscriptions import router as subscriptions_router
 from broadcast_builder import receive_broadcast, is_broadcast_reply
 from broadcast_editor import receive_edit, is_edit_reply
 from broadcast_recovery import recovery_loop
+from loyalty_test import loyalty_test
 from aiogram.filters import Command
 
 from favorites import (
@@ -54,6 +55,7 @@ dp.include_router(my_orders_router)
 dp.include_router(admin_panel_router)
 dp.include_router(subscriptions_router)
 
+dp.message.register(loyalty_test, Command("loyaltytest"))
 dp.message.register(open_admin, Command("admin"))
 dp.message.register(find_order, Command("findorder"))
 dp.message.register(find_user, Command("finduser"))
