@@ -1,22 +1,20 @@
 
 import aiohttp
-import logging
+import hashlib
+import json
+import secrets
 
-from aiogram import Router, F
-from aiogram.types import CallbackQuery
-from aiogram.utils.keyboard import InlineKeyboardBuilder
-from aiogram.exceptions import TelegramBadRequest
+from datetime import datetime, timezone
 
-from broadcast_builder import get_config
-
-from broadcast_confirmation import create_confirmation
+from broadcast_builder import get_config, ADMIN_IDS
 
 from broadcast_audience import (
-    AUDIENCES,
-    check_admin,
     get_owned_draft,
     get_recipients
 )
+
+
+CONFIRMATION_MINUTES = 10
 
 
 router = Router()
