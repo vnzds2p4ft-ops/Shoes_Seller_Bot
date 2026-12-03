@@ -3,22 +3,76 @@ import os
 import asyncio
 from decimal import Decimal, InvalidOperation
 import json
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from urllib.parse import urlsplit
 
 import aiohttp
 
 
+def _valid_id(value):
+    return type(value) is int and 0 < value < 2**63
+
+
+def _require_user_id(value):
+    if not _valid_id(value):
+        raise ValueError('Invalid user ID')
+
+
+def _require_admin(admin_id):
+    try:
+        parts = os.environ.get('ADMIN_IDS', '').split(',')
+        if any(not p.strip().isascii() or not p.strip().isdigit() for p in parts):
+            raise ValueError
+        admins = {int(p.strip()) for p in parts}
+        if not all(_valid_id(i) for i in admins):
+            raise ValueError
+    except ValueError:
+        raise PermissionError('Invalid administrator configuration') from None
+    if not _valid_id(admin_id) or admin_id not in admins:
+        raise PermissionError('Administrator required')
+
+
 def get_config():
-    url = os.environ['SUPABASE_URL'].rstrip('/')
+    url = os.environ.get('SUPABASE_URL', '').rstrip('/')
+    key = os.environ.get('SUPABASE_KEY', '')
+    parsed = urlsplit(url)
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username
+            or parsed.password or parsed.query or parsed.fragment
+            or parsed.path not in ('', '/rest/v1')):
+        raise ValueError('Invalid Supabase HTTPS URL')
+    if not key.strip():
+        raise ValueError('Missing Supabase key')
     if not url.endswith('/rest/v1'):
         url += '/rest/v1'
     return url + '/loyalty_accounts', {
-        'apikey': os.environ['SUPABASE_KEY'],
+        'apikey': key,
         'Content-Type': 'application/json',
     }
 
 
+def _check_response(response):
+    if 300 <= response.status < 400:
+        raise aiohttp.ClientResponseError(response.request_info, response.history, status=response.status, message='Unexpected HTTP redirect', headers=response.headers)
+    response.raise_for_status()
+
+
+def _valid_timestamp(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        return datetime.fromisoformat(value.replace('Z', '+00:00')).utcoffset() is not None
+    except ValueError:
+        return False
+
+
+POSITIVE_OPERATIONS = frozenset(('cashback', 'referral_inviter', 'referral_invited', 'refund', 'admin_credit'))
+NEGATIVE_OPERATIONS = frozenset(('redemption', 'admin_debit', 'cashback_reversal', 'referral_reversal'))
+
+
 async def ensure_loyalty_account(user_id: int) -> None:
     """Create an account after bot_users registration; never overwrite it."""
+    _require_user_id(user_id)
     url, headers = get_config()
     headers['Prefer'] = 'resolution=ignore-duplicates,return=minimal'
     async with aiohttp.ClientSession(
@@ -26,13 +80,14 @@ async def ensure_loyalty_account(user_id: int) -> None:
     ) as session:
         async with session.post(
             url, headers=headers, params={'on_conflict': 'user_id'},
-            json={'user_id': user_id},
+            json={'user_id': user_id}, allow_redirects=False,
         ) as response:
-            response.raise_for_status()
+            _check_response(response)
 
 
 async def get_loyalty_account(user_id: int) -> dict | None:
     """Read account without creating it. Missing account returns None."""
+    _require_user_id(user_id)
     url, headers = get_config()
     params = {
         'user_id': f'eq.{user_id}',
@@ -42,8 +97,8 @@ async def get_loyalty_account(user_id: int) -> dict | None:
     async with aiohttp.ClientSession(
         timeout=aiohttp.ClientTimeout(total=10)
     ) as session:
-        async with session.get(url, headers=headers, params=params) as response:
-            response.raise_for_status()
+        async with session.get(url, headers=headers, params=params, allow_redirects=False) as response:
+            _check_response(response)
             rows = await response.json(loads=lambda value: json.loads(value, parse_float=Decimal))
     if not isinstance(rows, list) or len(rows) > 1:
         raise ValueError('Invalid loyalty account response')
@@ -78,8 +133,7 @@ def _validate_account(row: dict, user_id: int) -> dict:
 
 async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> dict:
     """Read one page of a user's ledger, with a lookahead for navigation."""
-    if type(user_id) is not int or user_id <= 0:
-        raise ValueError('Invalid user ID')
+    _require_user_id(user_id)
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError('Invalid history limit')
     if type(offset) is not int or offset < 0:
@@ -94,8 +148,8 @@ async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> di
         'offset': str(offset),
     }
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
-        async with session.get(url, headers=headers, params=params) as response:
-            response.raise_for_status()
+        async with session.get(url, headers=headers, params=params, allow_redirects=False) as response:
+            _check_response(response)
             rows = await response.json(loads=lambda value: json.loads(value, parse_float=Decimal))
     if not isinstance(rows, list) or len(rows) > limit + 1:
         raise ValueError('Invalid bonus history response')
@@ -103,6 +157,13 @@ async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> di
     for row in rows:
         if not isinstance(row, dict) or type(row.get('user_id')) is not int or row['user_id'] != user_id:
             raise ValueError('Invalid bonus history owner')
+        if not _valid_id(row.get('id')):
+            raise ValueError('Invalid bonus transaction ID')
+        operation = row.get('operation_type')
+        if not isinstance(operation, str) or operation not in POSITIVE_OPERATIONS | NEGATIVE_OPERATIONS:
+            raise ValueError('Invalid bonus operation type')
+        if not _valid_timestamp(row.get('created_at')):
+            raise ValueError('Invalid bonus transaction timestamp')
         item = dict(row)
         for field in ('amount', 'balance_after'):
             try:
@@ -115,6 +176,8 @@ async def get_bonus_history(user_id: int, limit: int = 5, offset: int = 0) -> di
             item[field] = value
         if item['amount'] == 0 or item['balance_after'] < 0:
             raise ValueError('Invalid bonus history amount')
+        if (item['amount'] > 0) != (operation in POSITIVE_OPERATIONS):
+            raise ValueError('Invalid bonus operation direction')
         items.append(item)
     return {'items': items[:limit], 'has_next': len(items) > limit,
             'has_previous': offset > 0, 'offset': offset, 'limit': limit}
@@ -124,12 +187,8 @@ async def credit_bonus(user_id: int, amount: Decimal | str | int,
                        admin_id: int, idempotency_key: str,
                        description: str = '') -> dict:
     """Manual credit only. Caller must reuse the same key on retry."""
-    if type(user_id) is not int or not 0 < user_id < 2**63:
-        raise ValueError('Invalid user ID')
-    admins = {int(part.strip()) for part in os.environ.get('ADMIN_IDS', '').split(',')
-              if part.strip().isdigit()}
-    if type(admin_id) is not int or admin_id <= 0 or admin_id not in admins:
-        raise PermissionError('Administrator required')
+    _require_user_id(user_id)
+    _require_admin(admin_id)
     if not isinstance(amount, (Decimal, str, int)) or isinstance(amount, bool):
         raise ValueError('Invalid bonus amount')
     try:
@@ -141,9 +200,8 @@ async def credit_bonus(user_id: int, amount: Decimal | str | int,
         raise ValueError('Invalid bonus amount') from None
     if not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200:
         raise ValueError('Invalid operation key')
-    if not isinstance(description, str):
+    if not isinstance(description, str) or len(description) > 500:
         raise ValueError('Invalid description')
-    url, headers = get_config()
     payload = {'p_user_id': user_id, 'p_amount': format(value, '.2f'),
                'p_operation_type': 'admin_credit', 'p_idempotency_key': idempotency_key,
                'p_description': description, 'p_order_id': None, 'p_admin_id': admin_id}
@@ -164,11 +222,7 @@ async def credit_bonus(user_id: int, amount: Decimal | str | int,
 
 async def reconcile_loyalty(admin_id: int) -> dict:
     """Read-only reconciliation; restricted to configured administrators."""
-    admins = {int(part.strip()) for part in os.environ.get('ADMIN_IDS', '').split(',')
-              if part.strip().isdigit()}
-    if type(admin_id) is not int or admin_id <= 0 or admin_id not in admins:
-        raise PermissionError('Administrator required')
-    url, headers = get_config()
+    _require_admin(admin_id)
     result = await _rpc('reconcile_loyalty', {}, timeout=30)
     return _validate_reconciliation(result)
 
@@ -202,6 +256,18 @@ def _validate_reconciliation(result: dict) -> dict:
         report[field] = value
     if not isinstance(report.get('checked_at'), str) or not report['checked_at']:
         raise ValueError('Invalid reconciliation timestamp')
+    if report['is_consistent']:
+        errors = ('missing_accounts', 'balance_mismatches', 'reserve_mismatches',
+                  'invalid_balances', 'invalid_journal_rows', 'invalid_reservations', 'inconsistent_accounts')
+        if (any(report[k] for k in errors)
+                or report['total_users'] != report['total_accounts']
+                or report['active_accounts'] > report['total_accounts']
+                or report['total_balance'] < 0 or report['total_reserved'] < 0
+                or report['total_available'] < 0
+                or report['total_balance'] - report['total_reserved'] != report['total_available']
+                or report['total_balance'] != report['journal_balance']
+                or report['total_reserved'] != report['reservations_total']):
+            raise ValueError('Contradictory reconciliation report')
     return report
 
 
@@ -209,25 +275,40 @@ class LoyaltyOutcomeUnknown(RuntimeError):
     """Credit may have committed; retry only with the original key and payload."""
 
 
+def _retry_delay(headers):
+    raw = (headers or {}).get('Retry-After')
+    if not raw:
+        return 0.5
+    try:
+        if raw.isascii() and raw.isdigit():
+            delay = int(raw)
+        else:
+            stamp = parsedate_to_datetime(raw)
+            if stamp.tzinfo is None:
+                return 0.5
+            delay = (stamp - datetime.now(timezone.utc)).total_seconds()
+        return max(0.5, delay)
+    except (ValueError, TypeError, OverflowError):
+        return 0.5
+
+
 async def _rpc(name, payload, *, timeout, mutation=False):
     url, headers = get_config()
     endpoint = url.rsplit('/', 1)[0] + '/rpc/' + name
     uncertain = False
     for attempt in range(2):
+        delay = 0.5
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session:
-                async with session.post(endpoint, headers=headers, json=payload) as response:
-                    response.raise_for_status()
+                async with session.post(endpoint, headers=headers, json=payload, allow_redirects=False) as response:
+                    _check_response(response)
                     return await response.json(loads=lambda value: json.loads(value, parse_float=Decimal))
         except aiohttp.ClientResponseError as exc:
-            retryable = exc.status in (408, 500, 502, 503, 504)
-            if not retryable:
+            retryable = exc.status in (408, 429, 500, 502, 503, 504)
+            uncertain = uncertain or retryable or 200 <= exc.status < 400
+            delay = _retry_delay(exc.headers)
+            if not retryable or attempt == 1 or delay > 10:
                 if mutation and uncertain:
-                    raise LoyaltyOutcomeUnknown('Credit outcome unknown; reuse original key') from None
-                raise
-            uncertain = True
-            if attempt == 1:
-                if mutation:
                     raise LoyaltyOutcomeUnknown('Credit outcome unknown; reuse original key') from None
                 raise
         except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, asyncio.TimeoutError, ValueError):
@@ -236,4 +317,4 @@ async def _rpc(name, payload, *, timeout, mutation=False):
                 if mutation:
                     raise LoyaltyOutcomeUnknown('Credit outcome unknown; reuse original key') from None
                 raise
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(delay)
