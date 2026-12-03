@@ -397,7 +397,8 @@ async def confirm_broadcast(
             f"Розсилка №{draft_id}\n\n"
             "🧪 Аудиторія: Тестова розсилка\n"
             f"👥 Отримувачів: {count}\n"
-            f"👟 Кнопка каталогу: {catalog}\n\n"
+            f"👟 Кнопка каталогу: {catalog}\n"
+            "🔕 Кнопка відписки: Так\n\n"
             "Повідомлення буде надіслано "
             "лише адміністраторам.\n\n"
             "Клієнтські розсилки вимкнено.\n\n"
@@ -405,7 +406,27 @@ async def confirm_broadcast(
             "Підтверджуєш відправлення?"
         )
 
-        await callback.message.edit_text(
+        # Show the exact snapshot bound to the confirmation token.
+        await remove_keyboard(callback.message)
+
+        await callback.message.answer(
+            "👁 АКТУАЛЬНЕ ПОВІДОМЛЕННЯ РОЗСИЛКИ\n\n"
+            "Перевір текст і фото нижче перед відправленням."
+        )
+
+        if draft.get("photo_file_id"):
+            await callback.message.answer_photo(
+                photo=draft["photo_file_id"],
+                caption=draft["message_text"],
+                parse_mode=None
+            )
+        else:
+            await callback.message.answer(
+                draft["message_text"],
+                parse_mode=None
+            )
+
+        await callback.message.answer(
             text,
             reply_markup=confirmation_keyboard(
                 draft_id,
