@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from aiogram import F, Router
 from aiogram.enums import ChatType
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 from loyalty import (
     ensure_loyalty_account,
@@ -65,6 +65,38 @@ def cabinet_text(data: dict) -> str:
     )
 
 
+CABINET_BUTTONS = (
+    ("📋 Історія бонусів", "lc:history"),
+    ("👥 Запросити друга", "lc:invite"),
+    ("ℹ️ Правила програми", "lc:rules"),
+    ("👟 Перейти до каталогу", "lc:catalog"),
+    ("⬅️ Головне меню", "lc:home"),
+)
+
+
+def cabinet_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=text, callback_data=data)]
+        for text, data in CABINET_BUTTONS
+    ])
+
+
+@router.callback_query(F.data.in_({data for _, data in CABINET_BUTTONS}))
+async def pending_navigation(callback: CallbackQuery) -> None:
+    message = callback.message
+    if (
+        not isinstance(message, Message)
+        or message.chat.type != ChatType.PRIVATE
+        or message.chat.id != callback.from_user.id
+    ):
+        await callback.answer(
+            "Бонусний кабінет доступний лише в особистому чаті.",
+            show_alert=True,
+        )
+        return
+    await callback.answer("Незабаром цей розділ буде доступний.", show_alert=True)
+
+
 @router.callback_query(F.data == "lc:open")
 async def open_cabinet(callback: CallbackQuery) -> None:
     message = callback.message
@@ -94,4 +126,6 @@ async def open_cabinet(callback: CallbackQuery) -> None:
             "Звернись до менеджера."
         )
         return
-    await message.answer(cabinet_text(data), parse_mode=None)
+    await message.answer(
+        cabinet_text(data), parse_mode=None, reply_markup=cabinet_keyboard()
+    )
