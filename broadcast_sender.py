@@ -286,6 +286,20 @@ async def deliver_message(
         )
 
         try:
+            allowed, reason = await check_recipient_eligibility(
+                user_id, draft
+            )
+        except Exception:
+            logging.exception("Recipient eligibility check failed")
+            return "skipped", "Не вдалося перевірити підписку"
+
+        if not allowed:
+            return "skipped", reason
+
+        if stop_event.is_set():
+            raise WorkerLeaseLost("Worker stopped before delivery")
+
+        try:
 
             if draft.get("photo_file_id"):
 
