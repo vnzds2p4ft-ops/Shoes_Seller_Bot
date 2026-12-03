@@ -1,10 +1,12 @@
-"""Temporary read-only loyalty diagnostics."""
+"""Temporary loyalty diagnostics with a restricted test credit."""
 import os
 from aiogram.types import Message
-from loyalty import get_loyalty_account, get_bonus_history
+from loyalty import get_loyalty_account, get_bonus_history, credit_bonus, LoyaltyOutcomeUnknown
 
 TEST_ADMINS = {5243326152, 7852256502}
 EMPTY_HISTORY_USER_ID = 9000000948470001
+CREDIT_TEST_USER_ID = 7852256502
+CREDIT_TEST_KEY = "test_9485_python_credit_v1"
 
 
 def allowed(message: Message) -> bool:
@@ -18,6 +20,12 @@ async def loyalty_test(message: Message):
     if not allowed(message):
         return
     args = (message.text or '').split()[1:]
+    if args and args[0] == 'credit':
+        if args != ['credit']:
+            await message.answer('Команда не приймає параметрів.')
+            return
+        await credit_test(message)
+        return
     if args and args[0] == 'history':
         await history_test(message, args[1:])
         return
@@ -108,4 +116,33 @@ async def empty_history_test(message: Message):
             )
     except Exception:
         text = '⚠️ FAIL: не вдалося перевірити порожню історію.'
+    await message.answer(text, parse_mode=None)
+
+
+async def credit_test(message: Message):
+    if not allowed(message) or message.from_user.id != CREDIT_TEST_USER_ID:
+        return
+    try:
+        result = await credit_bonus(
+            user_id=CREDIT_TEST_USER_ID,
+            amount='100.25',
+            admin_id=CREDIT_TEST_USER_ID,
+            idempotency_key=CREDIT_TEST_KEY,
+            description='TEST: Python credit verification',
+        )
+        text = (
+            '🧪 Діагностика нарахування бонусів\n\n'
+            'Сума операції: 100.25 грн\n'
+            f'Операція №{result["transaction_id"]}\n'
+            f'Баланс: {result["balance"]:.2f} грн\n'
+            'Повторний запит: ' + ('так' if result['duplicate'] else 'ні') + '\n\n'
+            '✅ PASS: ' + ('операція вже виконана, повторного нарахування немає.'
+                         if result['duplicate'] else 'бонуси нараховано через Python.')
+        )
+    except LoyaltyOutcomeUnknown:
+        text = ('⚠️ Результат нарахування невідомий. '
+                'Повторіть ту саму команду /loyaltytest credit.')
+    except Exception:
+        text = ('⚠️ Не вдалося підтвердити нарахування. '
+                'Для перевірки повторіть лише ту саму команду.')
     await message.answer(text, parse_mode=None)
