@@ -11,7 +11,7 @@ from mini_app_auth import validate_init_data
 from catalog import load_catalog
 from new_products import product_key
 from users import register_user
-from favorites import get_favorites
+from favorites import get_favorites, add_favorite, remove_favorite
 from loyalty import get_loyalty_account, get_personal_discount
 from checkout import get_price
 
@@ -90,15 +90,29 @@ def setup_mini_app_api(app, token, get_brand):
         size = request.query.get('size', '')
         if max(len(q), len(brand), len(size)) > 200:
             return error(400, 'invalid_filter')
+        try:
+            low = Decimal(request.query.get('min_price') or '0')
+            high = Decimal(request.query.get('max_price') or '1000000')
+            if not low.is_finite() or not high.is_finite() or not 0 <= low <= high <= 1000000:
+                raise ValueError
+        except (ValueError, ArithmeticError):
+            return error(400, 'invalid_price')
+        sort = request.query.get('sort', 'default')
+        if sort not in ('default', 'price_asc', 'price_desc'):
+            return error(400, 'invalid_sort')
         rows = []
         for p in await load_catalog():
             b = get_brand(p)
             price = get_price(p)
             if price is None or (brand and b != brand) or (size and size not in p['sizes']):
                 continue
-            if q and q not in ' '.join((p['name'], p['vendor_code'], b)).casefold():
+            if not low <= Decimal(str(price)) <= high:
+                continue
+            if q and not all(word in ' '.join((p['name'], p['vendor_code'], b)).casefold() for word in q.split()):
                 continue
             rows.append({'product_key': product_key(p), 'name': p['name'], 'article': p['vendor_code'], 'brand': b, 'price': str(price), 'currency': 'UAH', 'sizes': p['sizes'], 'pictures': p['pictures'], 'available': True})
+        if sort != 'default':
+            rows.sort(key=lambda r: (Decimal(r['price']) * (-1 if sort == 'price_desc' else 1), r['product_key']))
         return web.json_response({'items': rows[offset:offset+limit], 'total': len(rows), 'next_offset': offset+limit if offset+limit < len(rows) else None})
 
     async def home(request):
@@ -141,7 +155,22 @@ def setup_mini_app_api(app, token, get_brand):
         rows = await get_favorites(request['customer'].id)
         return web.json_response({'items': rows})
 
+    async def favorite_write(request):
+        key = request.query.get('key', '')
+        action = request.query.get('action', '')
+        if not key or len(key) > 300 or action not in ('add', 'remove'):
+            return error(400, 'invalid_favorite')
+        uid = request['customer'].id
+        if action == 'add':
+            product = next((p for p in await load_catalog() if product_key(p) == key), None)
+            if product is None:
+                return error(404, 'product_unavailable')
+            await add_favorite(uid, product)
+        else:
+            await remove_favorite(uid, key)
+        return web.json_response({'items': await get_favorites(uid)})
+
     app.middlewares.append(boundary)
-    for method, path, handler in [('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/brands',brands),('GET','/favorites',favorites)]:
+    for method, path, handler in [('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
         app.router.add_route(method, PREFIX+path, handler)
     app.router.add_route('OPTIONS', PREFIX+'/{tail:.*}', lambda request: web.Response(status=204))
