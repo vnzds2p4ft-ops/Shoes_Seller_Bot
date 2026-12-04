@@ -97,3 +97,38 @@ async def tracking(ttn):
         return None
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         raise NPUnavailable() from None
+
+async def tracking_batch(ttns):
+    numbers = list(dict.fromkeys(ttns))
+    if not 1 <= len(numbers) <= 20 or any(not isinstance(n, str) or not re.fullmatch(r'[0-9]{14}', n) for n in numbers):
+        raise ValueError('Invalid tracking batch')
+    key = os.getenv('NOVA_POSHTA_API_KEY', '').strip()
+    if not key:
+        raise NPUnavailable()
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async with session.post(URL, json={'apiKey':key,'modelName':'TrackingDocument','calledMethod':'getStatusDocuments','methodProperties':{'Documents':[{'DocumentNumber':n,'Phone':''} for n in numbers]}}, allow_redirects=False) as response:
+                if response.status != 200:
+                    raise NPUnavailable()
+                result = await response.json(content_type=None)
+        if not isinstance(result,dict) or result.get('success') is not True or not isinstance(result.get('data'),list):
+            raise NPUnavailable()
+        found = {}
+        seen = set()
+        for row in result['data']:
+            if not isinstance(row,dict):
+                continue
+            n = str(row.get('Number',''))
+            if n not in numbers:
+                continue
+            if n in seen:
+                found.pop(n,None)
+                continue
+            seen.add(n)
+            code = str(row.get('StatusCode',''))
+            status = row.get('Status')
+            if re.fullmatch(r'[0-9]{1,4}',code) and int(code)>0 and isinstance(status,str) and status.strip():
+                found[n] = {'code':int(code),'text':' '.join(status.split())[:500]}
+        return found
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        raise NPUnavailable() from None
