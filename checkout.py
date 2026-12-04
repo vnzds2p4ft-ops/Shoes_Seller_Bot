@@ -17,7 +17,8 @@ from aiogram.exceptions import TelegramBadRequest
 
 from catalog import load_catalog
 from new_products import product_key
-from orders import create_order, save_admin_messages
+from orders import create_order, save_admin_messages, create_financial_order
+from loyalty import _rpc, get_loyalty_account, get_personal_discount
 
 from order_admin import (
     router as admin_router,
@@ -45,6 +46,7 @@ class Checkout(StatesGroup):
     city = State()
     warehouse = State()
     payment = State()
+    bonus = State()
     confirm = State()
 
 
@@ -149,8 +151,8 @@ def order_summary(data):
         f"👟 {data['product_name']}\n"
         f"🏷 Артикул: {data['article'] or '—'}\n"
         f"📏 Розмір: {data['size']}\n"
-        f"💰 Ціна: {data['price']} грн\n\n"
-        f"👤 Отримувач: {data['customer_name']}\n"
+        + financial_text(data) + "\n\n"
+        + f"👤 Отримувач: {data['customer_name']}\n"
         f"📱 Телефон: {data['phone']}\n"
         f"🏙 Місто: {data['city']}\n"
         f"📦 Нова пошта: {data['warehouse']}\n"
@@ -163,6 +165,9 @@ async def begin_order(
     callback: CallbackQuery,
     state: FSMContext
 ):
+    if not callback.message or callback.message.chat.type != "private" or callback.message.chat.id != callback.from_user.id:
+        await callback.answer("Оформлення доступне в особистому чаті.", show_alert=True)
+        return
     await safe_answer(callback)
 
     if callback.from_user.id in processing_users:
@@ -193,7 +198,7 @@ async def begin_order(
             return
 
         pictures = product.get("pictures") or []
-        session = secrets.token_hex(6)
+        session = secrets.token_hex(16)
 
         await state.clear()
 
@@ -426,9 +431,67 @@ async def choose_payment(
         payment_method=methods[method]
     )
 
-    await state.set_state(Checkout.confirm)
+    try:
+        if os.getenv("LOYALTY_PUBLIC_ENABLED", "0") != "1" and callback.from_user.id not in ADMIN_IDS:
+            await show_confirmation(callback.message, state)
+            return
+        account = await get_loyalty_account(callback.from_user.id)
+        if not account or not account["is_active"]:
+            raise RuntimeError("Account unavailable")
+        discount = await get_personal_discount(callback.from_user.id)
+        data = await state.get_data()
+        quote = await calculate_quote(data["price"], discount, Decimal(0))
+        maximum = min(account["available_balance"], Decimal(500)-Decimal(quote["personal_discount_amount"]), Decimal(quote["final_price"]))
+        await state.update_data(discount=discount, max_bonus=str(maximum))
+        await state.set_state(Checkout.bonus)
+        await callback.message.answer(f"💎 Доступно для цього замовлення: {maximum:.2f} грн.\nВведи суму бонусів або 0, щоб не використовувати їх.", reply_markup=cancel_keyboard())
+    except Exception:
+        await callback.message.answer("⚠️ Не вдалося розрахувати бонуси. Спробуй ще раз.")
 
+
+async def calculate_quote(price, discount, bonus):
+    result = await _rpc("calculate_cashback", {"p_original_price": str(price), "p_personal_discount_percent": discount, "p_bonus_used": str(bonus)}, timeout=15)
+    if not isinstance(result, dict) or result.get("success") is not True:
+        raise RuntimeError("Invalid quote")
+    return {k: str(result[k]) for k in ("original_price", "personal_discount_percent", "personal_discount_amount", "bonus_used", "final_price", "cashback_amount")}
+
+
+def financial_text(data):
+    q = data.get("quote")
+    if not q:
+        return f"💰 Ціна: {data['price']} грн"
+    return (f"💰 Початкова ціна: {q['original_price']} грн\n"
+            f"🏷 Знижка: {q['personal_discount_amount']} грн\n"
+            f"💎 Бонуси: {q['bonus_used']} грн\n"
+            f"💳 До сплати: {q['final_price']} грн\n"
+            f"🎁 Очікуваний кешбек: {q['cashback_amount']} грн")
+
+
+@router.message(Checkout.bonus, F.text, ~F.text.startswith("/"))
+async def choose_bonus(message, state):
     data = await state.get_data()
+    try:
+        raw = message.text.strip().replace(",", ".")
+        if not re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,2})?", raw):
+            raise ValueError
+        bonus = Decimal(raw)
+        if bonus > Decimal(data["max_bonus"]):
+            raise ValueError
+    except (ValueError, InvalidOperation):
+        await message.answer("Введи коректну суму в межах доступних бонусів.")
+        return
+    try:
+        quote = await calculate_quote(data["price"], data["discount"], bonus)
+        await state.update_data(quote=quote)
+        await show_confirmation(message, state)
+    except Exception:
+        await message.answer("⚠️ Не вдалося розрахувати замовлення. Спробуй ще раз.")
+
+
+async def show_confirmation(message, state):
+    await state.set_state(Checkout.confirm)
+    data = await state.get_data()
+    session = data["session"]
 
     kb = InlineKeyboardBuilder()
 
@@ -444,7 +507,7 @@ async def choose_payment(
 
     kb.adjust(1)
 
-    await callback.message.answer(
+    await message.answer(
         "📝 ПЕРЕВІР ЗАМОВЛЕННЯ\n\n"
         + order_summary(data)
         + "\n\nПідтверджуючи заявку, ти погоджуєшся "
@@ -529,7 +592,15 @@ async def confirm_order(
             "payment_method": data["payment_method"]
         }
 
-        order_id = await create_order(order)
+        if data.get("quote"):
+            result = await create_financial_order(order, session, data["quote"])
+            order_id = result["id"]
+            if result["duplicate"]:
+                await state.clear()
+                await callback.message.answer(f"✅ Замовлення №{order_id} вже збережено. Перевір його у розділі «Мої замовлення».", reply_markup=home_keyboard())
+                return
+        else:
+            order_id = await create_order(order)
 
         await state.clear()
 
@@ -613,7 +684,7 @@ async def confirm_order(
 
         if delivered:
             result = (
-                f"✅ Замовлення №{order_id} прийнято!\n\n"
+                f"✅ Замовлення №{order_id} оформлено!\n\n"
                 "Наш менеджер зв'яжеться з тобою "
                 "для підтвердження.\n\n"
                 "Дякуємо, що обираєш SHOESSELLER! 👟"
