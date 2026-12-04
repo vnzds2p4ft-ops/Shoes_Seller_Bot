@@ -15,6 +15,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.exceptions import TelegramBadRequest
 
+from nova_poshta import cities, warehouses, NPUnavailable
 from catalog import load_catalog
 from new_products import product_key
 from orders import create_order, save_admin_messages, create_financial_order
@@ -45,6 +46,10 @@ class Checkout(StatesGroup):
     phone = State()
     city = State()
     warehouse = State()
+    np_city_pick = State()
+    np_kind = State()
+    np_warehouse_pick = State()
+    np_fallback = State()
     payment = State()
     promo = State()
     bonus = State()
@@ -335,44 +340,138 @@ async def customer_phone(
     )
 
 
-@router.message(Checkout.city, F.text)
-async def customer_city(
-    message: Message,
-    state: FSMContext
-):
+def np_enabled(user_id):
+    return os.getenv("NP_CHECKOUT_PUBLIC_ENABLED", "0") == "1" or user_id in ADMIN_IDS
+
+
+def np_keyboard(data, options):
+    kb = InlineKeyboardBuilder()
+    for text, action in options:
+        kb.button(text=text[:100], callback_data=f"np:{data['session']}:{data['np_token']}:{action}")
+    kb.adjust(1)
+    kb.row(*cancel_keyboard().inline_keyboard[0])
+    return kb.as_markup()
+
+
+async def np_screen(message, state, target, text, options, **updates):
+    await state.update_data(np_token=secrets.token_hex(4), **updates)
+    await state.set_state(target)
+    await message.answer(text, reply_markup=np_keyboard(await state.get_data(), options))
+
+
+async def np_failure(message, state, stage):
+    await np_screen(message, state, Checkout.np_fallback,
+        "⚠️ Нова пошта тимчасово недоступна. Спробуй ще раз або введи адресу вручну.",
+        [("🔄 Повторити пошук", "retry"), ("✍️ Ввести вручну", "manual")], np_failed_stage=stage)
+
+
+async def np_city_search(message, state, query, page=1):
+    try:
+        rows = await cities(query, page)
+    except NPUnavailable:
+        await np_failure(message, state, "city")
+        return
+    options = [(r['name'], str(i)) for i,r in enumerate(rows)]
+    if page > 1:
+        options.append(("⬅️ Попередня сторінка", "prev"))
+    if len(rows) == 10:
+        options.append(("Наступна сторінка ➡️", "next"))
+    options.append(("🔎 Інший населений пункт", "search"))
+    await np_screen(message, state, Checkout.np_city_pick,
+        "🏙 Обери населений пункт:" if rows else "Нічого не знайдено. Спробуй іншу назву.",
+        options, np_rows=rows, np_query=query, np_page=page)
+
+
+@router.message(Checkout.city, F.text, ~F.text.startswith("/"))
+async def customer_city(message, state):
+    if message.chat.type != "private" or message.chat.id != message.from_user.id:
+        return
     city = message.text.strip()
-
     if not 2 <= len(city) <= 100:
-        await message.answer(
-            "Вкажи назву населеного пункту."
-        )
+        await message.answer("Вкажи назву населеного пункту.")
         return
-
-    await state.update_data(city=city)
+    data = await state.get_data()
+    if np_enabled(message.from_user.id) and not data.get("np_manual"):
+        await np_city_search(message, state, city)
+        return
+    await state.update_data(city=city, np_city_ref=None, np_warehouse_ref=None, np_manual=True)
     await state.set_state(Checkout.warehouse)
-
-    await message.answer(
-        "📦 Вкажи номер відділення "
-        "або поштомата Нової пошти:\n\n"
-        "Наприклад: Відділення №15",
-        reply_markup=cancel_keyboard()
-    )
+    await message.answer("📦 Вкажи номер відділення або поштомата Нової пошти:", reply_markup=cancel_keyboard())
 
 
-@router.message(Checkout.warehouse, F.text)
-async def customer_warehouse(
-    message: Message,
-    state: FSMContext
-):
-    warehouse = message.text.strip()
-
-    if not warehouse or len(warehouse) > 120:
-        await message.answer(
-            "Вкажи номер відділення або поштомата."
-        )
+@router.callback_query(F.data.startswith("np:"))
+async def np_choice(callback, state):
+    if not callback.message or callback.message.chat.type != "private" or callback.message.chat.id != callback.from_user.id:
         return
+    await safe_answer(callback)
+    data = await state.get_data()
+    parts = callback.data.split(":")
+    if len(parts) != 4 or parts[1:3] != [data.get("session"), data.get("np_token")]:
+        return
+    current = await state.get_state()
+    action = parts[3]
+    message = callback.message
+    if current == Checkout.np_fallback.state:
+        if action not in ("retry", "manual"):
+            return
+        manual = action == "manual"
+        await state.update_data(np_manual=manual, np_city_ref=None, np_warehouse_ref=None, np_token=None)
+        await state.set_state(Checkout.city)
+        await message.answer("🏙 Вкажи назву населеного пункту:", reply_markup=cancel_keyboard())
+    elif current == Checkout.np_city_pick.state:
+        if action == "search":
+            await state.set_state(Checkout.city)
+            await message.answer("🏙 Введи назву населеного пункту:", reply_markup=cancel_keyboard())
+        elif action in ("prev", "next"):
+            await np_city_search(message, state, data['np_query'], max(1,data['np_page'] + (1 if action == 'next' else -1)))
+        elif action.isascii() and action.isdigit() and int(action) < len(data['np_rows']):
+            row = data['np_rows'][int(action)]
+            await np_screen(message, state, Checkout.np_kind, "📦 Обери спосіб доставки:",
+                [("🏤 Відділення", "branch"), ("📦 Поштомат", "locker"), ("⬅️ Інше місто", "search")], city=row['name'], np_city_ref=row['ref'], np_warehouse_ref=None)
+    elif current == Checkout.np_kind.state:
+        if action == "search":
+            await state.set_state(Checkout.city)
+            await message.answer("🏙 Введи назву населеного пункту:", reply_markup=cancel_keyboard())
+        elif action in ("branch", "locker"):
+            await state.update_data(np_kind=action)
+            await state.set_state(Checkout.warehouse)
+            await message.answer("🔎 Введи номер відділення або поштомата (лише цифри):", reply_markup=cancel_keyboard())
+    elif current == Checkout.np_warehouse_pick.state:
+        if action == "search":
+            await np_screen(message, state, Checkout.np_kind, "📦 Обери спосіб доставки:", [("🏤 Відділення", "branch"), ("📦 Поштомат", "locker"), ("⬅️ Інше місто", "search")])
+        elif action.isascii() and action.isdigit() and int(action) < len(data['np_rows']):
+            row = data['np_rows'][int(action)]
+            await state.update_data(warehouse=row['name'], np_warehouse_ref=row['ref'])
+            await payment_prompt(message, state)
 
-    await state.update_data(warehouse=warehouse)
+
+@router.message(Checkout.warehouse, F.text, ~F.text.startswith("/"))
+async def customer_warehouse(message, state):
+    if message.chat.type != "private" or message.chat.id != message.from_user.id:
+        return
+    warehouse = message.text.strip()
+    data = await state.get_data()
+    if data.get('np_city_ref') and not data.get('np_manual'):
+        if not re.fullmatch(r"[0-9]{1,8}", warehouse):
+            await message.answer("Введи лише номер пункту видачі.")
+            return
+        try:
+            rows = await warehouses(data['np_city_ref'], str(int(warehouse)), data['np_kind'])
+        except NPUnavailable:
+            await np_failure(message, state, "warehouse")
+            return
+        await np_screen(message, state, Checkout.np_warehouse_pick,
+            "📦 Підтвердь пункт видачі:" if rows else "Пункт видачі не знайдено. Перевір номер і тип доставки.",
+            [(r['name'],str(i)) for i,r in enumerate(rows)] + [("🔎 Інший пункт видачі", "search")], np_rows=rows)
+        return
+    if not warehouse or len(warehouse) > 120:
+        await message.answer("Вкажи номер відділення або поштомата.")
+        return
+    await state.update_data(warehouse=warehouse, np_warehouse_ref=None)
+    await payment_prompt(message, state)
+
+
+async def payment_prompt(message, state):
     await state.set_state(Checkout.payment)
 
     data = await state.get_data()
@@ -630,6 +729,8 @@ async def confirm_order(
             "phone": data["phone"],
             "city": data["city"],
             "warehouse": data["warehouse"],
+            "np_city_ref": data.get("np_city_ref"),
+            "np_warehouse_ref": data.get("np_warehouse_ref"),
             "payment_method": data["payment_method"]
         }
 
@@ -656,6 +757,7 @@ async def confirm_order(
         text = (
             f"🔥 НОВЕ ЗАМОВЛЕННЯ №{order_id}\n\n"
             + order_summary(data)
+            + ("\n\n⚠️ Адресу доставки необхідно перевірити вручну" if not data.get("np_warehouse_ref") else "")
             + f"\n\n💬 Клієнт: {contact}"
         )
 
