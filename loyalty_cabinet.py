@@ -1,5 +1,6 @@
 """Private customer loyalty cabinet for SHOESSELLER."""
 import logging
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiogram.fsm.context import FSMContext
@@ -51,8 +52,9 @@ def cabinet_text(data: dict) -> str:
     account = data["account"]
     statistics = data["statistics"]
     discount = data["discount"]
-    discount_text = f"{discount}% (незабаром)" if discount else "відсутня"
-    cashback_text = "2% (незабаром)" if data["cashback_rate"] else "0%"
+    live = os.getenv("LOYALTY_PUBLIC_ENABLED", "0") == "1" or str(account["user_id"]) in {x.strip() for x in os.getenv("ADMIN_IDS", "").split(",")}
+    discount_text = (f"{discount}%" + ("" if live else " (незабаром)")) if discount else "відсутня"
+    cashback_text = ("2%" if live else "2% (незабаром)") if data["cashback_rate"] else "0%"
     return (
         "💎 БОНУСНИЙ КАБІНЕТ\n\n"
         "Твій стиль — твоя вигода\n\n"
@@ -149,7 +151,7 @@ async def open_cabinet(callback: CallbackQuery, state: FSMContext):
         if not data['account']['is_active']:
             await inactive(callback)
             return
-        await display(callback.message, cabinet_text(data) + '\n\nНарахування та використання бонусів у замовленнях — незабаром.', cabinet_keyboard())
+        await display(callback.message, cabinet_text(data), cabinet_keyboard())
     except Exception as exc:
         await failure(callback, 'lc:open', exc)
 
@@ -217,7 +219,7 @@ async def history(callback: CallbackQuery, state: FSMContext):
 
 
 RULES = ('ℹ️ ПРАВИЛА БОНУСНОЇ ПРОГРАМИ\n\n'
-         'Програма готується до запуску. Нижче — заплановані умови.\n\n'
+         'Умови програми. Реферальна система — незабаром.\n\n'
          '💰 Кешбек: 2% від фактично сплаченої вартості товару без доставки після завершення замовлення. Кешбек обмежено залишком ліміту 500 грн після знижок.\n\n'
          '💳 1 бонус = 1 грн. Бонуси без строку дії. Мінімальної суми використання немає. Загальна знижка — до 500 грн за замовлення.\n\n'
          '🔒 Бонуси резервуються під час оформлення, списуються після завершення та розблоковуються при скасуванні замовлення.\n\n'
