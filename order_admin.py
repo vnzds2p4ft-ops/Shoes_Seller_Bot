@@ -358,6 +358,13 @@ async def manage_order(callback):
             if action in ("completed", "cancelled") and updated.get("bonus_used") and float(updated["bonus_used"]) > 0:
                 label = "Списано бонусів" if action == "completed" else "Розблоковано бонусів"
                 text += f"\n💎 {label}: {updated['bonus_used']} грн."
+            reward = updated.get("referral_reward") if action == "completed" else None
+            if isinstance(reward, dict) and reward.get("referred_id") == updated["user_id"] and reward.get("amount") == 50:
+                text += "\n🎁 Нараховано 50 бонусів за запрошення."
+                try:
+                    await callback.bot.send_message(chat_id=reward["referrer_id"], text="🎁 Твій друг виконав перше замовлення! Нараховано 50 бонусів.")
+                except Exception:
+                    logging.warning("Referral notification failed for order %s", order_id)
             if action != "cancelled":
                 text += (
                     "\n\nДякуємо, що обираєш "

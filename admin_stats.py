@@ -1,6 +1,8 @@
 
 import os
 import aiohttp
+import json
+import logging
 
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
@@ -77,7 +79,7 @@ def in_period(value, start, end):
     return start <= date < end
 
 
-async def fetch_rows(table, fields, order):
+async def fetch_rows(table, fields, order, *, precise=False):
     if not SUPABASE_URL or not SUPABASE_KEY:
         raise RuntimeError(
             "Supabase is not configured"
@@ -113,11 +115,15 @@ async def fetch_rows(table, fields, order):
                     "limit": str(limit),
                     "offset": str(offset)
                 }
-            ) as response:
+            , allow_redirects=False) as response:
 
+                if 300 <= response.status < 400:
+                    raise RuntimeError("Unexpected Supabase redirect")
                 response.raise_for_status()
 
-                batch = await response.json()
+                batch = await response.json(loads=lambda raw: json.loads(raw, parse_float=Decimal) if precise else json.loads(raw))
+                if not isinstance(batch, list):
+                    raise ValueError("Invalid Supabase rows")
 
                 if not batch:
                     break
@@ -202,7 +208,14 @@ async def get_statistics(period="all"):
         else Decimal("0")
     )
 
+    try:
+        loyalty = await get_loyalty_report(start, end)
+    except Exception:
+        logging.warning("Loyalty statistics unavailable")
+        loyalty = None
+
     return {
+        "loyalty": loyalty,
         "period": PERIODS.get(
             period,
             PERIODS["all"]
@@ -273,4 +286,70 @@ def statistics_text(stats):
 
         f"Середній чек: "
         f"{money(stats['average_check'])} грн"
+    ) + loyalty_text(stats.get("loyalty"))
+
+
+async def get_loyalty_report(start, end):
+    accounts = await fetch_rows(
+        "loyalty_accounts", "user_id,balance,reserved_balance", "user_id.asc", precise=True
+    )
+    transactions = await fetch_rows(
+        "loyalty_visible_transactions", "id,operation_type,amount,created_at", "id.asc", precise=True
+    )
+    orders = await fetch_rows(
+        "orders", "id,status,created_at,personal_discount_amount", "id.asc", precise=True
+    )
+    referrals = await fetch_rows("referrals", "id,status,created_at,rewarded_at", "id.asc")
+    zero = Decimal("0")
+    def amount(raw):
+        value = Decimal(str(raw))
+        if not value.is_finite():
+            raise ValueError("Nonfinite loyalty amount")
+        return value
+    balance = reserved = zero
+    for row in accounts:
+        b, r = amount(row["balance"]), amount(row["reserved_balance"])
+        if not zero <= r <= b:
+            raise ValueError("Invalid account balance")
+        balance += b
+        reserved += r
+    totals = {key: zero for key in (
+        "cashback", "cashback_reversal", "redemption", "refund", "admin_credit",
+        "admin_debit", "referral_inviter", "referral_invited", "referral_reversal"
+    )}
+    for row in transactions:
+        if in_period(row["created_at"], start, end):
+            totals[row["operation_type"]] += amount(row["amount"])
+    discounts = sum((amount(row["personal_discount_amount"]) for row in orders
+                     if row["status"] == "completed" and in_period(row["created_at"], start, end)), zero)
+    spent = -totals["redemption"] - totals["refund"]
+    return {"invited": sum(in_period(r["created_at"], start, end) for r in referrals), "rewarded": sum(r["status"] == "rewarded" and in_period(r["rewarded_at"], start, end) for r in referrals), "balance": balance, "reserved": reserved, "available": balance-reserved,
+            "cashback": totals["cashback"], "spent": spent,
+            "manual": totals["admin_credit"], "referrals": totals["referral_inviter"]+totals["referral_invited"],
+            "discounts": discounts, "benefit": discounts+spent,
+            "issued": totals["cashback"]+totals["admin_credit"]+totals["referral_inviter"]+totals["referral_invited"]}
+
+
+def loyalty_text(report):
+    if report is None:
+        return "\n\n💎 БОНУСНА СИСТЕМА\n\n⚠️ Дані тимчасово недоступні."
+    return (
+        "\n\n💎 БОНУСНА СИСТЕМА\n\n"
+        "Поточні залишки (незалежно від періоду):\n"
+        f"Загальний баланс: {money(report['balance'])} грн\n"
+        f"Доступно: {money(report['available'])} грн\n"
+        f"Зарезервовано: {money(report['reserved'])} грн\n\n"
+        "Операції за період (за датою запису):\n"
+        f"Нараховано кешбеку: {money(report['cashback'])} грн\n"
+        f"Використано бонусів (з урахуванням повернень): {money(report['spent'])} грн\n"
+        f"Ручні нарахування: {money(report['manual'])} грн\n"
+        f"Нових запрошень: {report['invited']}\n"
+        f"Успішних запрошень: {report['rewarded']}\n"
+        f"Реферальні нарахування: {money(report['referrals'])} грн\n"
+        f"Усього нараховано бонусів: {money(report['issued'])} грн\n\n"
+        f"Персональні знижки: {money(report['discounts'])} грн\n"
+        f"Орієнтовна реалізована вигода: {money(report['benefit'])} грн\n\n"
+        "Знижки — за датою створення виконаних замовлень. "
+        "Бонуси — за датою операції. Нарахування не є фактичними витратами. "
+        "Відомі тестові записи журналу виключено; тестові замовлення можуть враховуватися."
     )

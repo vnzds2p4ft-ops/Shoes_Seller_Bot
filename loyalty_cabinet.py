@@ -1,6 +1,7 @@
 """Private customer loyalty cabinet for SHOESSELLER."""
 import logging
 import os
+from urllib.parse import urlencode
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from aiogram.fsm.context import FSMContext
@@ -219,7 +220,7 @@ async def history(callback: CallbackQuery, state: FSMContext):
 
 
 RULES = ('ℹ️ ПРАВИЛА БОНУСНОЇ ПРОГРАМИ\n\n'
-         'Умови програми. Реферальна система — незабаром.\n\n'
+         'Умови програми.\n\n'
          '💰 Кешбек: 2% від фактично сплаченої вартості товару без доставки після завершення замовлення. Кешбек обмежено залишком ліміту 500 грн після знижок.\n\n'
          '💳 1 бонус = 1 грн. Бонуси без строку дії. Мінімальної суми використання немає. Загальна знижка — до 500 грн за замовлення.\n\n'
          '🔒 Бонуси резервуються під час оформлення, списуються після завершення та розблоковуються при скасуванні замовлення.\n\n'
@@ -239,7 +240,26 @@ async def information(callback: CallbackQuery, state: FSMContext):
     if callback.data == 'lc:rules':
         text = RULES
     elif callback.data == 'lc:invite':
-        text = '👥 ЗАПРОСИ ДРУГА\n\nНезабаром! Після запуску програми ти та новий запрошений друг отримаєте по 50 бонусів після його першого завершеного замовлення. Персональне посилання ще недоступне.'
+        if os.getenv('REFERRAL_PUBLIC_ENABLED') != '1':
+            text = '👥 ЗАПРОСИ ДРУГА\n\nРеферальна програма — незабаром.'
+        else:
+            try:
+                data = await load_cabinet(callback.from_user.id)
+                if not data['account']['is_active']:
+                    await inactive(callback)
+                    return
+                stats = data['statistics']
+                me = await callback.bot.get_me()
+                link = f'https://t.me/{me.username}?start=ref_{callback.from_user.id}'
+                share = 'https://t.me/share/url?' + urlencode({'url': link, 'text': 'Приєднуйся до SHOESSELLER! Отримай 50 бонусів після першого виконаного замовлення.'})
+                text = ('👥 ЗАПРОСИ ДРУГА\n\nТобі — 50 грн, другу — 50 грн після його першого виконаного замовлення.\n\n'
+                        f"Запрошено друзів: {stats['invited_friends']}\nУспішних запрошень: {stats['successful_referrals']}\n"
+                        f"Винагороди за запрошення: {format_money(Decimal(50)*stats['successful_referrals'])}\n\n🔗 Твоє посилання:\n{link}")
+                await display(callback.message, text, keyboard([[InlineKeyboardButton(text='📤 Поділитися посиланням', url=share)], [button('🔄 Оновити статистику', 'lc:invite')], [button('ℹ️ Умови програми', 'lc:rules')], [button('⬅️ Бонусний кабінет', 'lc:open')]] + footer()))
+                return
+            except Exception as exc:
+                await failure(callback, 'lc:invite', exc)
+                return
     else:
         text = 'Обери потрібний розділ:'
     await display(callback.message, text, keyboard([[button('⬅️ Бонусний кабінет', 'lc:open')], [button('👟 Перейти до каталогу', 'catalog')]] + footer()))
