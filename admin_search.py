@@ -477,6 +477,11 @@ async def find_user(message: Message):
 
     query = get_query(message)
 
+    if query.startswith("bonuscredit "):
+        from admin_loyalty import receive_credit
+        await receive_credit(message)
+        return
+
     if not query:
         await message.answer(
             user_search_text(),

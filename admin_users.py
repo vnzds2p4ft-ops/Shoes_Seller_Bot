@@ -363,6 +363,8 @@ def client_keyboard(
         )
     )
 
+    kb.button(text="💎 Бонуси клієнта", callback_data=f"al:open:{user['user_id']}")
+
     if user.get("username"):
         kb.button(
             text="💬 Написати клієнту",
