@@ -193,7 +193,96 @@ def setup_mini_app_api(app, token, get_brand):
             await remove_favorite(uid, key)
         return web.json_response({'items': await get_favorites(uid)})
 
+    async def cart(request):
+        uid = request['customer'].id
+        url = os.environ['SUPABASE_URL'].rstrip('/') + '/rest/v1/mini_app_cart'
+        secret = os.environ['SUPABASE_KEY']
+        headers = {'apikey': secret, 'Authorization': 'Bearer ' + secret, 'Prefer': 'return=representation'}
+        scope = {'user_id': 'eq.' + str(uid)}
+        products = {}
+        for p in await load_catalog():
+            products.setdefault(product_key(p), []).append(p)
+        def resolve(key):
+            matches = products.get(key, [])
+            return matches[0] if len(matches) == 1 else None
+        async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as session:
+            async def db(method, params, body=None, extra=None):
+                async with session.request(method, url, params=params, json=body, headers=extra) as response:
+                    response.raise_for_status()
+                    return await response.json()
+            if request.method == 'POST':
+                q = request.query
+                action = q.get('action', '')
+                key, size = q.get('key', ''), q.get('size', '')
+                if action == 'clear':
+                    await db('DELETE', scope)
+                elif action == 'add':
+                    p = resolve(key)
+                    if not p or size not in p['sizes'] or get_price(p) is None:
+                        return error(409, 'product_or_size_unavailable')
+                    # Atomic increment is implemented by the database RPC.
+                    rpc = os.environ['SUPABASE_URL'].rstrip('/') + '/rest/v1/rpc/mini_app_cart_add'
+                    async with session.post(rpc, json={'p_user_id': uid, 'p_product_key': key, 'p_size': size, 'p_only': q.get('only') == 'true'}) as response:
+                        if response.status == 400:
+                            return error(409, 'cart_limit_or_conflict')
+                        response.raise_for_status()
+                elif action in ('update', 'remove', 'move'):
+                    item_id = q.get('id', '')
+                    if not item_id.isdigit() or len(item_id) > 18:
+                        return error(400, 'invalid_cart_item')
+                    target = {**scope, 'id': 'eq.' + item_id}
+                    rows = await db('GET', target)
+                    if not rows:
+                        return error(404, 'cart_item_not_found')
+                    row = rows[0]
+                    if action == 'move':
+                        p = resolve(row['product_key'])
+                        if not p:
+                            return error(409, 'product_unavailable')
+                        await add_favorite(uid, p)
+                        if not any(f['product_key'] == row['product_key'] for f in await get_favorites(uid)):
+                            return error(503, 'favorite_unavailable')
+                    if action in ('remove', 'move'):
+                        await db('DELETE', target)
+                    else:
+                        patch = {'updated_at': datetime.now(timezone.utc).isoformat()}
+                        if 'quantity' in q:
+                            try:
+                                quantity = int(q['quantity'])
+                                if not 1 <= quantity <= 10: raise ValueError
+                            except ValueError:
+                                return error(400, 'invalid_quantity')
+                            patch['quantity'] = quantity
+                        if 'selected' in q:
+                            if q['selected'] not in ('true', 'false'):
+                                return error(400, 'invalid_selection')
+                            patch['selected'] = q['selected'] == 'true'
+                        if 'new_size' in q:
+                            p = resolve(row['product_key'])
+                            if not p or q['new_size'] not in p['sizes']:
+                                return error(409, 'size_unavailable')
+                            patch['size'] = q['new_size']
+                        try:
+                            await db('PATCH', target, patch)
+                        except aiohttp.ClientResponseError as exc:
+                            if exc.status == 409: return error(409, 'cart_size_already_exists')
+                            raise
+                else:
+                    return error(400, 'invalid_cart_action')
+            rows = await db('GET', {**scope, 'order': 'id.asc', 'limit': '1000'})
+        result = []
+        total = Decimal(0)
+        for row in rows:
+            p = resolve(row['product_key'])
+            price = get_price(p) if p else None
+            available = price is not None and row['size'] in p['sizes']
+            product = {'product_key': row['product_key'], 'name': p['name'], 'article': p['vendor_code'], 'brand': get_brand(p), 'price': str(price), 'sizes': p['sizes'], 'pictures': p['pictures'], 'available': available} if price is not None else None
+            result.append({'id': str(row['id']), 'product_key': row['product_key'], 'size': row['size'], 'quantity': row['quantity'], 'selected': row['selected'], 'available': available, 'product': product})
+            if available and row['selected']:
+                total += Decimal(str(price)) * row['quantity']
+        return web.json_response({'items': result, 'total': str(total)})
+
     app.middlewares.append(boundary)
-    for method, path, handler in [('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/product',product_detail),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
+    for method, path, handler in [('GET','/cart',cart),('POST','/cart',cart),('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/product',product_detail),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
         app.router.add_route(method, PREFIX+path, handler)
     app.router.add_route('OPTIONS', PREFIX+'/{tail:.*}', lambda request: web.Response(status=204))
