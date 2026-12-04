@@ -1,4 +1,5 @@
 import re
+import asyncio
 import secrets
 import time
 import logging
@@ -8,7 +9,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from admin_np import authorized
 from orders import get_order
-from loyalty import _rpc
+from loyalty import _rpc, get_config
 from nova_poshta import tracking
 from np_notifications import request
 from np_return_tracking import refresh_return
@@ -28,6 +29,27 @@ async def show(message,text,kb):
 async def rows(table,params):
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
         return await request(session,'GET',table,params=params)
+
+async def category_counts():
+    url, headers = get_config()
+    headers = {**headers, 'Prefer': 'count=exact', 'Range-Unit': 'items'}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
+        async def count(key):
+            archive = key == 'archive'
+            params = {'select': 'id', 'limit': '1'}
+            if not archive:
+                params.update(np_return_status='eq.'+key, status='in.(accepted,shipped)')
+            table = 'np_return_archive' if archive else 'orders'
+            async with session.get(url.rsplit('/',1)[0]+'/'+table, headers=headers,
+                                   params=params, allow_redirects=False) as response:
+                if response.status not in (200, 206):
+                    raise RuntimeError('Return count request failed')
+                total = response.headers.get('Content-Range','').rsplit('/',1)[-1]
+                if not total.isascii() or not total.isdigit():
+                    raise ValueError('Missing exact return count')
+                return int(total)
+        results = await asyncio.gather(*(count(key) for key in LABELS), return_exceptions=True)
+    return {key: value if type(value) is int else None for key,value in zip(LABELS,results)}
 
 async def card(message,order):
     oid=order['id']; kb=InlineKeyboardBuilder(); state=order.get('np_return_status','none')
@@ -56,9 +78,16 @@ async def action(c):
     p=c.data.split(':'); uid=c.from_user.id; kb=InlineKeyboardBuilder()
     try:
         if p[1]=='home':
+            counts = await category_counts()
             for key,label in LABELS.items():
-                button(kb,label,f'rt:list:{key}:0')
-            button(kb,'⬅️ Адмін-панель','ap:home'); await show(c.message,'⚠️ Повернення',kb); return
+                value = counts[key] if counts[key] is not None else '—'
+                button(kb,f'{label} — {value}',f'rt:list:{key}:0')
+            button(kb,'🔄 Оновити','rt:home')
+            button(kb,'⬅️ Адмін-панель','ap:home')
+            text = '⚠️ Повернення'
+            if any(value is None for value in counts.values()):
+                text += '\n⚠️ Деякі лічильники недоступні. Спробуй оновити.'
+            await show(c.message,text,kb); return
         if p[1]=='list':
             key=p[2]; offset=int(p[3]); archive=key=='archive'
             if key not in LABELS or offset<0: return
