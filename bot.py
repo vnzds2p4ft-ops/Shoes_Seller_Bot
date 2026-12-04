@@ -19,6 +19,7 @@ from broadcast_builder import receive_broadcast, is_broadcast_reply
 from broadcast_editor import receive_edit, is_edit_reply
 from broadcast_recovery import recovery_loop
 from np_tracking import tracking_loop
+from np_notifications import notifications_loop
 from aiogram.filters import Command
 from loyalty_cabinet import router as loyalty_router, open_cabinet
 
@@ -83,6 +84,7 @@ new_products_ready = False
 new_products_task = None
 broadcast_recovery_task = None
 np_tracking_task = None
+np_notifications_task = None
 new_products_lock = asyncio.Lock()
 
 
@@ -1444,7 +1446,7 @@ async def unknown(message: Message):
 
 
 async def on_startup(bot: Bot):
-    global new_products_task, broadcast_recovery_task, np_tracking_task
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task
 
     await bot.set_webhook(
         url=f"{BASE_URL.rstrip('/')}/webhook",
@@ -1461,16 +1463,19 @@ async def on_startup(bot: Bot):
     )
     if os.getenv("NP_TRACKING_ENABLED", "0") == "1":
         np_tracking_task = asyncio.create_task(tracking_loop())
+    if os.getenv("NP_NOTIFICATIONS_ENABLED", "0") == "1":
+        np_notifications_task = asyncio.create_task(notifications_loop(bot))
 
 
 async def on_shutdown():
-    global new_products_task, broadcast_recovery_task, np_tracking_task
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task
 
     tasks = [
         task for task in (
             new_products_task,
             broadcast_recovery_task,
-            np_tracking_task
+            np_tracking_task,
+            np_notifications_task
         )
         if task is not None
     ]
@@ -1485,6 +1490,7 @@ async def on_shutdown():
     new_products_task = None
     broadcast_recovery_task = None
     np_tracking_task = None
+    np_notifications_task = None
 
 
 async def health(request):
