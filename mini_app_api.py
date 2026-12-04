@@ -147,6 +147,29 @@ def setup_mini_app_api(app, token, get_brand):
             logging.warning('Mini App home history unavailable')
         return web.json_response({'new_items': recent[:8], 'featured': rows[:8], 'history_available': history_available, 'total': len(rows)})
 
+    async def product_detail(request):
+        key = request.query.get('key', '')
+        price_hint = request.query.get('price', '')
+        if not key or len(key) > 300 or len(price_hint) > 40:
+            return error(400, 'invalid_product')
+        products = await load_catalog()
+        matches = [p for p in products if product_key(p) == key and get_price(p) is not None]
+        if price_hint:
+            matches = [p for p in matches if str(get_price(p)) == price_hint]
+        if not matches:
+            return error(404, 'product_unavailable')
+        if len(matches) != 1:
+            return error(409, 'ambiguous_product')
+        p = matches[0]
+        def row(x):
+            return {'product_key': product_key(x), 'name': x['name'], 'article': x['vendor_code'], 'brand': get_brand(x), 'price': str(get_price(x)), 'sizes': x['sizes'], 'pictures': x['pictures'], 'available': True}
+        manager = os.getenv('MANAGER_USERNAME', '').strip().lstrip('@')
+        import re
+        if not re.fullmatch(r'[A-Za-z0-9_]{5,32}', manager):
+            manager = ''
+        similar = [row(x) for x in products if product_key(x) != key and get_brand(x) == get_brand(p) and get_price(x) is not None][:6]
+        return web.json_response({'product': row(p), 'description': str(p.get('description') or '')[:20000], 'similar': similar, 'manager': manager})
+
     async def brands(request):
         counts = Counter(get_brand(p) for p in await load_catalog() if get_price(p) is not None)
         return web.json_response({'items': [{'name': k, 'count': v} for k,v in sorted(counts.items())]})
@@ -171,6 +194,6 @@ def setup_mini_app_api(app, token, get_brand):
         return web.json_response({'items': await get_favorites(uid)})
 
     app.middlewares.append(boundary)
-    for method, path, handler in [('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
+    for method, path, handler in [('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/product',product_detail),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
         app.router.add_route(method, PREFIX+path, handler)
     app.router.add_route('OPTIONS', PREFIX+'/{tail:.*}', lambda request: web.Response(status=204))
