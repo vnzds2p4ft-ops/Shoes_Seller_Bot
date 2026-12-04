@@ -1,5 +1,8 @@
 """Read-only shop API plus existing idempotent customer registration."""
 import asyncio
+import os
+from datetime import datetime, timedelta, timezone
+import aiohttp
 import logging
 from collections import Counter
 from decimal import Decimal
@@ -98,6 +101,38 @@ def setup_mini_app_api(app, token, get_brand):
             rows.append({'product_key': product_key(p), 'name': p['name'], 'article': p['vendor_code'], 'brand': b, 'price': str(price), 'currency': 'UAH', 'sizes': p['sizes'], 'pictures': p['pictures'], 'available': True})
         return web.json_response({'items': rows[offset:offset+limit], 'total': len(rows), 'next_offset': offset+limit if offset+limit < len(rows) else None})
 
+    async def home(request):
+        products = await load_catalog()
+        rows = []
+        for p in products:
+            price = get_price(p)
+            if price is None:
+                continue
+            rows.append({'product_key': product_key(p), 'name': p['name'], 'article': p['vendor_code'], 'brand': get_brand(p), 'price': str(price), 'sizes': p['sizes'], 'pictures': p['pictures'], 'available': True})
+        recent = []
+        history_available = True
+        try:
+            url = os.environ['SUPABASE_URL'].rstrip('/') + '/rest/v1/products_history'
+            key = os.environ['SUPABASE_KEY']
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+            by_key = {r['product_key']: r for r in rows}
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), headers={'apikey': key, 'Authorization': 'Bearer ' + key}) as session:
+                offset = 0
+                while len(recent) < 8:
+                    async with session.get(url, params={'select':'product_key,first_seen','is_baseline':'eq.false','first_seen':'gte.'+cutoff,'order':'first_seen.desc,product_key.asc','limit':'100','offset':str(offset)}) as response:
+                        response.raise_for_status()
+                        batch = await response.json()
+                    for h in batch:
+                        if h['product_key'] in by_key:
+                            recent.append(by_key[h['product_key']])
+                    if len(batch) < 100:
+                        break
+                    offset += len(batch)
+        except Exception:
+            history_available = False
+            logging.warning('Mini App home history unavailable')
+        return web.json_response({'new_items': recent[:8], 'featured': rows[:8], 'history_available': history_available, 'total': len(rows)})
+
     async def brands(request):
         counts = Counter(get_brand(p) for p in await load_catalog() if get_price(p) is not None)
         return web.json_response({'items': [{'name': k, 'count': v} for k,v in sorted(counts.items())]})
@@ -107,6 +142,6 @@ def setup_mini_app_api(app, token, get_brand):
         return web.json_response({'items': rows})
 
     app.middlewares.append(boundary)
-    for method, path, handler in [('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/brands',brands),('GET','/favorites',favorites)]:
+    for method, path, handler in [('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/brands',brands),('GET','/favorites',favorites)]:
         app.router.add_route(method, PREFIX+path, handler)
     app.router.add_route('OPTIONS', PREFIX+'/{tail:.*}', lambda request: web.Response(status=204))
