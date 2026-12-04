@@ -17,6 +17,7 @@ from orders import (
 )
 
 from order_admin import admin_keyboard
+from admin_payment import payment_text
 
 
 router = Router()
@@ -180,13 +181,15 @@ def order_text(order, category, index, total):
         f"🏙 Місто: {order['city']}\n"
         f"📦 Нова пошта: {order['warehouse']}\n"
         f"💳 Оплата: {order['payment_method']}\n"
+        f"{payment_text(order)}\n"
         f"💬 Telegram: {contact}\n\n"
 
         f"📅 Дата: {format_date(order['created_at'])}\n\n"
 
         f"Статус: {status}\n"
         f"🚚 ТТН: {order.get('np_ttn') or '—'}\n"
-        f"Статус доставки: {order.get('np_status_text') or '—'}\n\n"
+        f"Статус доставки: {order.get('np_status_text') or '—'}\n"
+        f"Повернення: {order.get('np_return_status_text') or order.get('np_return_status') or '—'}\n\n"
 
         f"Замовлення {index + 1} із {total}"
     )

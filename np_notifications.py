@@ -37,7 +37,7 @@ async def process(bot, session, event):
     # Read current order and claim immediately before sending.
     try:
         rows = await request(session, 'GET', 'orders', params={
-            'id': f"eq.{event['order_id']}", 'select': 'id,user_id,np_ttn,status', 'limit': '1'})
+            'id': f"eq.{event['order_id']}", 'select': 'id,user_id,np_ttn,status,np_return_status,np_return_ttn', 'limit': '1'})
         claims = await request(session, 'GET', 'np_delivery_history', params={
             'id': f"eq.{event['id']}", 'select': 'notification_status,notification_attempts', 'limit': '1'})
     except Exception:
@@ -45,8 +45,8 @@ async def process(bot, session, event):
         return
     if not claims or claims[0]['notification_status'] != 'sending' or claims[0]['notification_attempts'] != event['notification_attempts']:
         return
-    if not rows or rows[0]['np_ttn'] != event['ttn'] or rows[0]['status'] == 'cancelled':
-        await finish(session, event, 'not_required')
+    if not rows or rows[0]['np_ttn'] != event['ttn'] or rows[0]['status'] == 'cancelled' or rows[0].get('np_return_status') != 'none' or rows[0].get('np_return_ttn'):
+        await finish(session, event, 'failed', 'Obsolete delivery notification')
         return
     user_id = rows[0]['user_id']
     ttn = event['ttn']

@@ -21,6 +21,8 @@ from broadcast_recovery import recovery_loop
 from np_tracking import tracking_loop
 from np_notifications import notifications_loop
 from np_auto_complete import auto_complete_loop
+from np_return_tracking import return_tracking_loop
+from np_return_notifications import return_notifications_loop
 from admin_payment import payment_command
 from aiogram.filters import Command
 from loyalty_cabinet import router as loyalty_router, open_cabinet
@@ -89,6 +91,7 @@ broadcast_recovery_task = None
 np_tracking_task = None
 np_notifications_task = None
 np_auto_complete_task = None
+np_return_tasks = []
 new_products_lock = asyncio.Lock()
 
 
@@ -1450,7 +1453,7 @@ async def unknown(message: Message):
 
 
 async def on_startup(bot: Bot):
-    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks
 
     await bot.set_webhook(
         url=f"{BASE_URL.rstrip('/')}/webhook",
@@ -1472,9 +1475,14 @@ async def on_startup(bot: Bot):
     if os.getenv("NP_AUTO_COMPLETE_ENABLED", "0") == "1":
         np_auto_complete_task = asyncio.create_task(auto_complete_loop(bot))
 
+    if os.getenv("NP_RETURN_TRACKING_ENABLED", "0") == "1":
+        np_return_tasks.append(asyncio.create_task(return_tracking_loop()))
+    if os.getenv("NP_RETURN_NOTIFICATIONS_ENABLED", "0") == "1":
+        np_return_tasks.append(asyncio.create_task(return_notifications_loop(bot)))
+
 
 async def on_shutdown():
-    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks
 
     tasks = [
         task for task in (
@@ -1482,7 +1490,8 @@ async def on_shutdown():
             broadcast_recovery_task,
             np_tracking_task,
             np_notifications_task,
-            np_auto_complete_task
+            np_auto_complete_task,
+            *np_return_tasks
         )
         if task is not None
     ]
@@ -1499,6 +1508,7 @@ async def on_shutdown():
     np_tracking_task = None
     np_notifications_task = None
     np_auto_complete_task = None
+    np_return_tasks = []
 
 
 async def health(request):

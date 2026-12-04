@@ -28,7 +28,9 @@ def delivery_text(order):
 async def panel(message, order):
     kb = InlineKeyboardBuilder()
     oid = order['id']
-    if order['status'] in ACTIVE:
+    if order.get('np_return_status', 'none') != 'none':
+        kb.button(text='⚠️ Повернення', callback_data=f'rt:card:{oid}')
+    if order['status'] in ACTIVE and order.get('np_return_status', 'none') == 'none':
         kb.button(text='✏️ Замінити ТТН' if order.get('np_ttn') else '➕ Додати ТТН', callback_data=f'nt:input:{oid}')
         if order.get('np_ttn'):
             kb.button(text='🔄 Оновити доставку', callback_data=f'nt:refresh:{oid}')
