@@ -73,3 +73,27 @@ async def warehouses(city_ref, number, kind, page=1):
             continue
         result.append({'ref':r,'name':name[:120]})
     return result
+
+async def tracking(ttn):
+    if not re.fullmatch(r'[0-9]{14}', ttn):
+        raise ValueError('Invalid TTN')
+    key = os.getenv('NOVA_POSHTA_API_KEY', '').strip()
+    if not key:
+        raise NPUnavailable()
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+            async with session.post(URL, json={'apiKey': key, 'modelName': 'TrackingDocument', 'calledMethod': 'getStatusDocuments', 'methodProperties': {'Documents': [{'DocumentNumber': ttn, 'Phone': ''}]}}, allow_redirects=False) as response:
+                if response.status != 200:
+                    raise NPUnavailable()
+                result = await response.json(content_type=None)
+        if not isinstance(result, dict) or result.get('success') is not True or not isinstance(result.get('data'), list):
+            raise NPUnavailable()
+        for row in result['data']:
+            if isinstance(row, dict) and str(row.get('Number')) == ttn:
+                code = str(row.get('StatusCode', ''))
+                status = row.get('Status')
+                if re.fullmatch(r'[0-9]{1,4}', code) and int(code)>0 and isinstance(status,str) and status.strip():
+                    return {'code': int(code), 'text': ' '.join(status.split())[:500], 'city': str(row.get('CityRecipient') or '')[:100], 'warehouse': str(row.get('WarehouseRecipient') or '')[:150]}
+        return None
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        raise NPUnavailable() from None

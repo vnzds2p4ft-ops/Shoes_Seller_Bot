@@ -60,6 +60,9 @@ from admin_promocodes import create_command
 dp.message.register(create_command, Command("promo"))
 from nova_poshta_test import np_test
 dp.message.register(np_test, Command("nptest"))
+from admin_np import router as np_admin_router, ttn_command
+dp.include_router(np_admin_router)
+dp.message.register(ttn_command, Command("ttn"))
 dp.message.register(open_admin, Command("admin"))
 dp.message.register(find_order, Command("findorder"))
 dp.message.register(find_user, Command("finduser"))

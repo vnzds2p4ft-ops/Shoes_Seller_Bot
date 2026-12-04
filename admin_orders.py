@@ -184,7 +184,9 @@ def order_text(order, category, index, total):
 
         f"📅 Дата: {format_date(order['created_at'])}\n\n"
 
-        f"Статус: {status}\n\n"
+        f"Статус: {status}\n"
+        f"🚚 ТТН: {order.get('np_ttn') or '—'}\n"
+        f"Статус доставки: {order.get('np_status_text') or '—'}\n\n"
 
         f"Замовлення {index + 1} із {total}"
     )
