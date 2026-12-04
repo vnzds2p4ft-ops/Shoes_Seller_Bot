@@ -353,6 +353,11 @@ async def manage_order(callback):
                 id=order_id
             )
 
+            if action == "completed" and updated.get("cashback_awarded"):
+                text += f"\n💎 Нараховано кешбек: {updated['cashback_amount']} грн."
+            if action in ("completed", "cancelled") and updated.get("bonus_used") and float(updated["bonus_used"]) > 0:
+                label = "Списано бонусів" if action == "completed" else "Розблоковано бонусів"
+                text += f"\n💎 {label}: {updated['bonus_used']} грн."
             if action != "cancelled":
                 text += (
                     "\n\nДякуємо, що обираєш "
