@@ -115,48 +115,8 @@ async def update_order_status(
             "Invalid order status"
         )
 
-    order = await get_order(order_id)
-
-    if not order:
-        return None
-
-    current_status = order["status"]
-
-    allowed = STATUS_TRANSITIONS.get(
-        current_status,
-        set()
-    )
-
-    if status not in allowed:
-        return None
-
-    url, headers = get_config()
-
-    timeout = aiohttp.ClientTimeout(
-        total=30
-    )
-
-    async with aiohttp.ClientSession(
-        timeout=timeout,
-        headers=headers
-    ) as session:
-
-        async with session.patch(
-            url,
-            params={
-                "id": f"eq.{int(order_id)}",
-                "status": f"eq.{current_status}"
-            },
-            json={
-                "status": status
-            }
-        ) as response:
-
-            response.raise_for_status()
-
-            result = await response.json()
-
-            return result[0] if result else None
+    from loyalty import _rpc
+    return await _rpc("transition_loyalty_order", {"p_order_id": int(order_id), "p_status": status}, timeout=30, mutation=True)
 
 
 async def save_admin_messages(
@@ -204,7 +164,7 @@ async def get_user_orders(
         "select": (
             "id,product_name,article,"
             "photo_url,price,size,status,"
-            "created_at,payment_method"
+            "created_at,payment_method,original_price,personal_discount_amount,bonus_used,final_price,cashback_amount,cashback_awarded"
         ),
         "order": "created_at.desc,id.desc",
         "limit": str(max(1, min(int(limit), 50))),
@@ -243,3 +203,16 @@ async def get_user_orders(
             response.raise_for_status()
 
             return await response.json()
+
+
+async def create_financial_order(order, key, quote):
+    from loyalty import _rpc
+    result = await _rpc("create_loyalty_order", {
+        "p_order": order, "p_checkout_key": key,
+        "p_bonus_used": str(quote["bonus_used"]),
+        "p_expected_discount": int(quote["personal_discount_percent"]),
+        "p_expected_final": str(quote["final_price"]),
+    }, timeout=30, mutation=True)
+    if not isinstance(result, dict) or type(result.get("id")) is not int or result["id"] <= 0 or type(result.get("duplicate")) is not bool:
+        raise RuntimeError("Invalid checkout response")
+    return result
