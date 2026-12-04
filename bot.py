@@ -1524,6 +1524,10 @@ def main():
     app = web.Application()
     app.router.add_get("/", health)
 
+    if os.getenv("MINI_APP_API_ENABLED", "0") == "1":
+        from mini_app_api import setup_mini_app_api
+        setup_mini_app_api(app, TOKEN, get_brand)
+
     SimpleRequestHandler(
         dispatcher=dp,
         bot=bot,
