@@ -109,12 +109,20 @@ def order_caption(order, index):
         "⚪ Невідомий статус"
     )
 
+    financial = ""
+    if order.get("original_price") is not None:
+        financial = (f"Початкова ціна: {order['original_price']} грн\n"
+                     f"Знижка: {order['personal_discount_amount']} грн\n"
+                     f"Бонуси: {order['bonus_used']} грн\n")
+        if order.get("cashback_awarded"):
+            financial += f"Кешбек нараховано: {order['cashback_amount']} грн\n"
     return (
         f"📦 ЗАМОВЛЕННЯ №{order['id']}\n\n"
         f"👟 {order['product_name']}\n"
         f"🏷 Артикул: {order.get('article') or '—'}\n"
         f"📏 Розмір: {order['size']}\n"
         f"💰 Ціна: {order['price']} грн\n"
+        f"{financial}"
         f"💳 Оплата: {order.get('payment_method') or '—'}\n"
         f"📅 Дата: {format_date(order.get('created_at'))}\n\n"
         f"Статус: {status}\n\n"
