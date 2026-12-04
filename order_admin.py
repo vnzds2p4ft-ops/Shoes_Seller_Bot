@@ -66,6 +66,7 @@ def admin_keyboard(order_id, status="new"):
                 callback_data=f"oa:{order_id}:{action}"
             )
 
+    kb.button(text="💳 Оплата", callback_data=f"oa:{order_id}:payment")
     kb.button(text="🚚 Доставка / ТТН", callback_data=f"oa:{order_id}:delivery")
     kb.adjust(1)
 
@@ -293,6 +294,14 @@ async def manage_order(callback):
                 await callback.message.answer(
                     "⚠️ Замовлення не знайдено."
                 )
+                return
+
+            if action == "payment" or action.startswith("pay_"):
+                from admin_payment import panel, confirm
+                if action == "payment":
+                    await panel(callback.message, order)
+                else:
+                    await confirm(callback, order, action)
                 return
 
             if action == "delivery":

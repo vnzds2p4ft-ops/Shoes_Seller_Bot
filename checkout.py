@@ -485,6 +485,11 @@ async def payment_prompt(message, state):
     )
 
     kb.button(
+        text="💵 Післяплата з передоплатою",
+        callback_data=f"op:{session}:partial"
+    )
+
+    kb.button(
         text="💳 Повна оплата",
         callback_data=f"op:{session}:full"
     )
@@ -521,6 +526,7 @@ async def choose_payment(
 
     methods = {
         "cash": "Післяплата",
+        "partial": "Післяплата з передоплатою",
         "full": "Повна оплата"
     }
 
