@@ -6,12 +6,13 @@ from decimal import Decimal
 from aiogram import Router, F
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from loyalty import (_require_admin, get_loyalty_account, get_bonus_history,
-                     credit_bonus, reconcile_loyalty)
+                     credit_bonus, reconcile_loyalty, get_personal_discount, set_personal_discount)
 
 router = Router()
 # Drafts are deliberately volatile; never reconstruct a lost financial request.
 drafts = {}
 locks = {}
+discount_drafts = {}
 
 
 def keyboard(*buttons):
@@ -47,6 +48,31 @@ async def loyalty_action(cb):
         try:
             parts = cb.data.split(':')
             action = parts[1]
+            if action == 'discount_confirm':
+                d = discount_drafts.pop(admin, None) if discount_drafts.get(admin, {}).get('token') == parts[2] else None
+                if not d:
+                    await msg.answer('Запит застарів. Відкрий знижку повторно.')
+                    return
+                uid, percent = d['uid'], d['percent']
+                if await get_personal_discount(uid) != d['old']:
+                    await send(msg, 'Знижку вже змінено. Перевір актуальний стан.', ('⬅️ Знижка', f'al:discount:{uid}'))
+                    return
+                await set_personal_discount(uid, percent, admin)
+                notice = ''
+                if percent != d['old']:
+                    try:
+                        text = (f'🏷 Твоя персональна знижка — {percent}%! Кешбек не нараховується, накопичені бонуси доступні. Загальна знижка до 500 грн.' if percent else '🏷 Персональну знижку скасовано. Кешбек знову доступний за умовами бонусної програми.')
+                        await cb.bot.send_message(uid, text, parse_mode=None)
+                    except Exception:
+                        notice = '\n⚠️ Сповіщення не доставлено.'
+                await send(msg, '✅ Знижку оновлено: '+(f'{percent}%' if percent else 'відсутня')+notice, ('⬅️ Знижка', f'al:discount:{uid}'))
+                return
+            if action == 'discount_cancel':
+                d = discount_drafts.get(admin)
+                if d and d['token'] == parts[2]:
+                    discount_drafts.pop(admin, None)
+                    await send(msg, 'Зміну скасовано.', ('⬅️ Знижка', f"al:discount:{d['uid']}"))
+                return
             if action == 'audit':
                 r = await reconcile_loyalty(admin)
                 await send(msg, f"📊 БОНУСНА СИСТЕМА\n\nРахунків: {r['total_accounts']}\nАктивних: {r['active_accounts']}\nБаланс: {r['total_balance']} грн\nРезерв: {r['total_reserved']} грн\nДоступно: {r['total_available']} грн\nОперацій: {r['journal_operations']}\nУзгодженість: {'так' if r['is_consistent'] else 'НІ'}", ('🔄 Оновити', 'al:audit'), ('⬅️ Адмін-панель', 'ap:home'))
@@ -90,6 +116,25 @@ async def loyalty_action(cb):
                 await msg.answer('Бонусний рахунок не знайдено.')
                 return
             back = ('⬅️ Картка клієнта', f'au:card:all:{uid}')
+            if action == 'discount':
+                current = await get_personal_discount(uid)
+                buttons = [(f'{n}%', f'al:discount_pick:{uid}:{n}') for n in (5,7,10,12)]
+                if current:
+                    buttons.append(('❌ Скасувати знижку', f'al:discount_pick:{uid}:0'))
+                await send(msg, f'🏷 ПЕРСОНАЛЬНА ЗНИЖКА\nID: {uid}\nПоточна знижка: '+(f'{current}%' if current else 'відсутня')+'\n\nЗнижка діє до зміни адміністратором. Обери розмір:', *buttons, back)
+                return
+            if action == 'discount_pick':
+                percent = int(parts[3])
+                if percent not in (0,5,7,10,12):
+                    return
+                old = await get_personal_discount(uid)
+                if old == percent:
+                    await send(msg, 'Знижка вже має це значення.', ('⬅️ Знижка', f'al:discount:{uid}'))
+                    return
+                token = secrets.token_hex(12)
+                discount_drafts[admin] = {'uid':uid,'percent':percent,'old':old,'token':token}
+                await send(msg, f'⚠️ ПІДТВЕРДЖЕННЯ\nID: {uid}\nЗнижка: {old}% → {percent}%\nЗміна діятиме для нових замовлень.', ('✅ Підтвердити', f'al:discount_confirm:{token}'), ('❌ Скасувати', f'al:discount_cancel:{token}'))
+                return
             if action == 'open':
                 buttons = [('📋 Історія бонусів', f'al:history:{uid}:0'), back]
                 if account['is_active']:

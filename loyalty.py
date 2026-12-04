@@ -389,3 +389,29 @@ async def _rpc(name, payload, *, timeout, mutation=False):
                     raise LoyaltyOutcomeUnknown('Credit outcome unknown; reuse original key') from None
                 raise
         await asyncio.sleep(delay)
+
+
+async def set_personal_discount(user_id: int, percent: int, admin_id: int) -> int:
+    """Set a permanent discount or deactivate it; admin-only application API."""
+    _require_user_id(user_id)
+    _require_admin(admin_id)
+    if type(percent) is not int or percent not in (0, 5, 7, 10, 12):
+        raise ValueError('Invalid discount')
+    url, headers = get_config()
+    url = url.rsplit('/', 1)[0] + '/personal_discounts'
+    payload = {'admin_id': admin_id, 'is_active': bool(percent),
+               'updated_at': datetime.now(timezone.utc).isoformat(), 'expires_at': None}
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+        if percent:
+            payload.update(user_id=user_id, discount_percent=percent)
+            headers['Prefer'] = 'resolution=merge-duplicates,return=minimal'
+            async with session.post(url, headers=headers, params={'on_conflict':'user_id'}, json=payload, allow_redirects=False) as response:
+                _check_response(response)
+        else:
+            headers['Prefer'] = 'return=minimal'
+            async with session.patch(url, headers=headers, params={'user_id':f'eq.{user_id}'}, json=payload, allow_redirects=False) as response:
+                _check_response(response)
+    actual = await get_personal_discount(user_id)
+    if actual != percent:
+        raise RuntimeError('Discount changed concurrently')
+    return actual
