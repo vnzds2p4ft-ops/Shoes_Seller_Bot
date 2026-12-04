@@ -170,7 +170,8 @@ def order_text(order, category, index, total):
         f"👟 {order['product_name']}\n"
         f"🏷 Артикул: {order.get('article') or '—'}\n"
         f"📏 Розмір: {order['size']}\n"
-        f"💰 Ціна: {order['price']} грн\n\n"
+        f"💰 Ціна: {order['price']} грн\n"
+        + (f"🎟 Знижка за промокодом: {order['promo_discount_amount']} грн\n" if order.get("promo_discount_amount") else "") + "\n" +
 
         "👤 ОТРИМУВАЧ\n\n"
 

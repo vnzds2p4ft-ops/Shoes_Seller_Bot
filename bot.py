@@ -56,6 +56,8 @@ dp.include_router(admin_panel_router)
 dp.include_router(subscriptions_router)
 dp.include_router(loyalty_router)
 
+from admin_promocodes import create_command
+dp.message.register(create_command, Command("promo"))
 dp.message.register(open_admin, Command("admin"))
 dp.message.register(find_order, Command("findorder"))
 dp.message.register(find_user, Command("finduser"))

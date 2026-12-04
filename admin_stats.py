@@ -145,7 +145,7 @@ async def get_statistics(period="all"):
 
     orders = await fetch_rows(
         "orders",
-        "id,user_id,price,status,created_at",
+        "id,user_id,price,status,created_at,promo_discount_amount",
         "id.asc"
     )
 
@@ -215,6 +215,8 @@ async def get_statistics(period="all"):
         loyalty = None
 
     return {
+        "promo_count": sum(1 for o in selected_orders if o["status"] == "completed" and Decimal(str(o.get("promo_discount_amount", 0))) > 0),
+        "promo_total": sum((Decimal(str(o.get("promo_discount_amount", 0))) for o in selected_orders if o["status"] == "completed"), Decimal(0)),
         "loyalty": loyalty,
         "period": PERIODS.get(
             period,
@@ -286,7 +288,7 @@ def statistics_text(stats):
 
         f"Середній чек: "
         f"{money(stats['average_check'])} грн"
-    ) + loyalty_text(stats.get("loyalty"))
+    ) + loyalty_text(stats.get("loyalty")) + f"\n\n🎟 ПРОМОКОДИ\nВиконаних замовлень: {stats['promo_count']}\nЗнижки: {money(stats['promo_total'])} грн"
 
 
 async def get_loyalty_report(start, end):
@@ -299,7 +301,6 @@ async def get_loyalty_report(start, end):
     orders = await fetch_rows(
         "orders", "id,status,created_at,personal_discount_amount", "id.asc", precise=True
     )
-    referrals = await fetch_rows("referrals", "id,status,created_at,rewarded_at", "id.asc")
     zero = Decimal("0")
     def amount(raw):
         value = Decimal(str(raw))
@@ -323,7 +324,7 @@ async def get_loyalty_report(start, end):
     discounts = sum((amount(row["personal_discount_amount"]) for row in orders
                      if row["status"] == "completed" and in_period(row["created_at"], start, end)), zero)
     spent = -totals["redemption"] - totals["refund"]
-    return {"invited": sum(in_period(r["created_at"], start, end) for r in referrals), "rewarded": sum(r["status"] == "rewarded" and in_period(r["rewarded_at"], start, end) for r in referrals), "balance": balance, "reserved": reserved, "available": balance-reserved,
+    return {"balance": balance, "reserved": reserved, "available": balance-reserved,
             "cashback": totals["cashback"], "spent": spent,
             "manual": totals["admin_credit"], "referrals": totals["referral_inviter"]+totals["referral_invited"],
             "discounts": discounts, "benefit": discounts+spent,
@@ -343,8 +344,6 @@ def loyalty_text(report):
         f"Нараховано кешбеку: {money(report['cashback'])} грн\n"
         f"Використано бонусів (з урахуванням повернень): {money(report['spent'])} грн\n"
         f"Ручні нарахування: {money(report['manual'])} грн\n"
-        f"Нових запрошень: {report['invited']}\n"
-        f"Успішних запрошень: {report['rewarded']}\n"
         f"Реферальні нарахування: {money(report['referrals'])} грн\n"
         f"Усього нараховано бонусів: {money(report['issued'])} грн\n\n"
         f"Персональні знижки: {money(report['discounts'])} грн\n"

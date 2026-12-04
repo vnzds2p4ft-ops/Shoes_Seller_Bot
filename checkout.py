@@ -46,6 +46,7 @@ class Checkout(StatesGroup):
     city = State()
     warehouse = State()
     payment = State()
+    promo = State()
     bonus = State()
     confirm = State()
 
@@ -443,17 +444,56 @@ async def choose_payment(
         quote = await calculate_quote(data["price"], discount, Decimal(0))
         maximum = min(account["available_balance"], Decimal(500)-Decimal(quote["personal_discount_amount"]), Decimal(quote["final_price"]))
         await state.update_data(discount=discount, max_bonus=str(maximum))
+        if discount == 0 and (os.getenv("PROMO_PUBLIC_ENABLED", "0") == "1" or callback.from_user.id in ADMIN_IDS):
+            await state.set_state(Checkout.promo)
+            kb = InlineKeyboardBuilder()
+            kb.button(text="➡️ Без промокоду", callback_data=f"cp:{session}:skip")
+            kb.adjust(1)
+            kb.row(*cancel_keyboard().inline_keyboard[0])
+            await callback.message.answer("🎟 Введи промокод або продовжуй без нього. Промокод не поєднується з бонусами.", reply_markup=kb.as_markup())
+            return
         await state.set_state(Checkout.bonus)
         await callback.message.answer(f"💎 Доступно для цього замовлення: {maximum:.2f} грн.\nВведи суму бонусів або 0, щоб не використовувати їх.", reply_markup=cancel_keyboard())
     except Exception:
         await callback.message.answer("⚠️ Не вдалося розрахувати бонуси. Спробуй ще раз.")
 
 
-async def calculate_quote(price, discount, bonus):
-    result = await _rpc("calculate_cashback", {"p_original_price": str(price), "p_personal_discount_percent": discount, "p_bonus_used": str(bonus)}, timeout=15)
+@router.callback_query(Checkout.promo, F.data.startswith("cp:"))
+async def skip_promo(callback, state):
+    await safe_answer(callback)
+    data = await state.get_data()
+    if callback.data != f"cp:{data.get('session')}:skip":
+        return
+    await state.set_state(Checkout.bonus)
+    await callback.message.answer(f"💎 Доступно: {data['max_bonus']} грн. Введи суму бонусів або 0.", reply_markup=cancel_keyboard())
+
+
+@router.message(Checkout.promo, F.text, ~F.text.startswith("/"))
+async def enter_promo(message, state):
+    if message.chat.type != "private" or message.chat.id != message.from_user.id:
+        return
+    from promocodes import validate_promo
+    data = await state.get_data()
+    try:
+        promo = await validate_promo(message.from_user.id, message.text)
+        quote = await calculate_quote(data["price"], 0, 0, promo["discount_amount"])
+        quote["promo_code"] = promo["code"]
+        await state.update_data(quote=quote)
+        await show_confirmation(message, state)
+    except Exception:
+        await message.answer("⚠️ Промокод недоступний або не підходить для цього замовлення. Спробуй інший код або продовжуй без нього.")
+
+
+async def calculate_quote(price, discount, bonus, promo=None):
+    payload = {"p_original_price": str(price), "p_personal_discount_percent": discount, "p_bonus_used": str(bonus)}
+    if promo is not None:
+        payload["p_promo_amount"] = str(promo)
+    result = await _rpc("calculate_cashback", payload, timeout=15)
     if not isinstance(result, dict) or result.get("success") is not True:
         raise RuntimeError("Invalid quote")
-    return {k: str(result[k]) for k in ("original_price", "personal_discount_percent", "personal_discount_amount", "bonus_used", "final_price", "cashback_amount")}
+    quote = {k: str(result[k]) for k in ("original_price", "personal_discount_percent", "personal_discount_amount", "bonus_used", "final_price", "cashback_amount")}
+    quote["promo_discount_amount"] = str(result.get("promo_discount_amount", 0))
+    return quote
 
 
 def financial_text(data):
@@ -462,6 +502,7 @@ def financial_text(data):
         return f"💰 Ціна: {data['price']} грн"
     return (f"💰 Початкова ціна: {q['original_price']} грн\n"
             f"🏷 Знижка: {q['personal_discount_amount']} грн\n"
+            + (f"🎟 Промокод {q['promo_code']}: −{q['promo_discount_amount']} грн\n" if q.get("promo_code") else "") +
             f"💎 Бонуси: {q['bonus_used']} грн\n"
             f"💳 До сплати: {q['final_price']} грн\n"
             f"🎁 Очікуваний кешбек: {q['cashback_amount']} грн")

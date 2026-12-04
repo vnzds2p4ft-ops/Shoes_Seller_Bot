@@ -24,6 +24,8 @@ from admin_loyalty import router as loyalty_router
 
 router = Router()
 router.include_router(loyalty_router)
+from admin_promocodes import router as promo_router
+router.include_router(promo_router)
 
 router.include_router(admin_orders_router)
 router.include_router(admin_users_router)
@@ -55,6 +57,7 @@ def admin_menu():
         ("❌ Скасовані замовлення", "ap:cancelled"),
         ("👥 Клієнти", "ap:users"),
         ("💎 Бонусна система", "al:audit"),
+        ("🎟 Промокоди", "pc:home"),
         ("🔍 Пошук замовлення", "ap:search"),
         ("📢 Розсилка", "ap:broadcast")
     ]

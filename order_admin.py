@@ -358,6 +358,8 @@ async def manage_order(callback):
             if action in ("completed", "cancelled") and updated.get("bonus_used") and float(updated["bonus_used"]) > 0:
                 label = "Списано бонусів" if action == "completed" else "Розблоковано бонусів"
                 text += f"\n💎 {label}: {updated['bonus_used']} грн."
+            if action == "cancelled" and updated.get("promo_id"):
+                text += "\n🎟 Промокод звільнено. Повторне використання можливе за умовами акції."
             reward = updated.get("referral_reward") if action == "completed" else None
             if isinstance(reward, dict) and reward.get("referred_id") == updated["user_id"] and reward.get("amount") == 50:
                 text += "\n🎁 Нараховано 50 бонусів за запрошення."

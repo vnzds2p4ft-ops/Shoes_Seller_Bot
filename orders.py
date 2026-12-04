@@ -164,7 +164,7 @@ async def get_user_orders(
         "select": (
             "id,product_name,article,"
             "photo_url,price,size,status,"
-            "created_at,payment_method,original_price,personal_discount_amount,bonus_used,final_price,cashback_amount,cashback_awarded"
+            "created_at,payment_method,original_price,personal_discount_amount,bonus_used,final_price,cashback_amount,cashback_awarded,promo_discount_amount"
         ),
         "order": "created_at.desc,id.desc",
         "limit": str(max(1, min(int(limit), 50))),
@@ -207,12 +207,15 @@ async def get_user_orders(
 
 async def create_financial_order(order, key, quote):
     from loyalty import _rpc
-    result = await _rpc("create_loyalty_order", {
+    payload = {
         "p_order": order, "p_checkout_key": key,
         "p_bonus_used": str(quote["bonus_used"]),
         "p_expected_discount": int(quote["personal_discount_percent"]),
         "p_expected_final": str(quote["final_price"]),
-    }, timeout=30, mutation=True)
+    }
+    if quote.get("promo_code"):
+        payload["p_promo_code"] = quote["promo_code"]
+    result = await _rpc("create_loyalty_order", payload, timeout=30, mutation=True)
     if not isinstance(result, dict) or type(result.get("id")) is not int or result["id"] <= 0 or type(result.get("duplicate")) is not bool:
         raise RuntimeError("Invalid checkout response")
     return result

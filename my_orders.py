@@ -114,6 +114,8 @@ def order_caption(order, index):
         financial = (f"Початкова ціна: {order['original_price']} грн\n"
                      f"Знижка: {order['personal_discount_amount']} грн\n"
                      f"Бонуси: {order['bonus_used']} грн\n")
+        if order.get("promo_discount_amount"):
+            financial += f"🎟 Знижка за промокодом: {order['promo_discount_amount']} грн\n"
         if order.get("cashback_awarded"):
             financial += f"Кешбек нараховано: {order['cashback_amount']} грн\n"
     return (
