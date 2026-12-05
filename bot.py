@@ -1526,7 +1526,7 @@ def main():
 
     if os.getenv("MINI_APP_API_ENABLED", "0") == "1":
         from mini_app_api import setup_mini_app_api
-        setup_mini_app_api(app, TOKEN, get_brand)
+        setup_mini_app_api(app, TOKEN, get_brand, bot)
 
     SimpleRequestHandler(
         dispatcher=dp,

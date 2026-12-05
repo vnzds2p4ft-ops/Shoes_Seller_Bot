@@ -85,6 +85,7 @@ async def _fetch_catalog():
         if key not in grouped:
             grouped[key] = p.copy()
             grouped[key]["sizes"] = []
+            grouped[key]["size_stock"] = {}
 
             name = p["name"].strip()
 
@@ -96,6 +97,7 @@ async def _fetch_catalog():
             grouped[key]["name"] = name
 
         for size in p["sizes"]:
+            grouped[key]["size_stock"][size] = grouped[key]["size_stock"].get(size, 0) + int(p["quantity"])
             if size not in grouped[key]["sizes"]:
                 grouped[key]["sizes"].append(size)
 
@@ -106,11 +108,11 @@ async def _fetch_catalog():
     return result
 
 
-async def load_catalog():
+async def load_catalog(force=False):
     global _catalog_cache, _cache_time
 
     async with _cache_lock:
-        if _catalog_cache is not None:
+        if _catalog_cache is not None and not force:
             if time.monotonic() - _cache_time < CACHE_TTL:
                 return _catalog_cache
 

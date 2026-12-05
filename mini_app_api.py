@@ -19,7 +19,7 @@ ORIGIN = 'https://shoesseller-mini-app.onrender.com'
 PREFIX = '/api/v1'
 
 
-def setup_mini_app_api(app, token, get_brand):
+def setup_mini_app_api(app, token, get_brand, bot=None):
     def error(status, code):
         return web.json_response({'error': code}, status=status)
 
@@ -282,6 +282,8 @@ def setup_mini_app_api(app, token, get_brand):
                 total += Decimal(str(price)) * row['quantity']
         return web.json_response({'items': result, 'total': str(total)})
 
+    from mini_app_checkout import setup_checkout
+    setup_checkout(app, PREFIX, token, bot)
     app.middlewares.append(boundary)
     for method, path, handler in [('GET','/cart',cart),('POST','/cart',cart),('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/product',product_detail),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
         app.router.add_route(method, PREFIX+path, handler)
