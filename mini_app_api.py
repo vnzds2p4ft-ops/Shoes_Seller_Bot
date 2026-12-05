@@ -286,6 +286,8 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
     setup_checkout(app, PREFIX, token, bot)
     from mini_app_profile import setup_profile
     setup_profile(app, PREFIX, bot)
+    from mini_app_club import setup_club
+    setup_club(app, PREFIX, bot)
     app.middlewares.append(boundary)
     for method, path, handler in [('GET','/cart',cart),('POST','/cart',cart),('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/product',product_detail),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
         app.router.add_route(method, PREFIX+path, handler)
