@@ -138,11 +138,13 @@ def setup_checkout(app, prefix, token, bot=None):
         key=req.query.get('key','')
         if not re.fullmatch('[a-f0-9]{32}',key): raise ValueError('invalid_key')
         rows=await db('mini_app_checkout_groups',{'user_id':f"eq.{req['customer'].id}",'checkout_key':'eq.'+key,'select':'order_ids','limit':'1'})
-        return {'order_ids':rows[0]['order_ids'] if rows else [],'found':bool(rows)}
+        return {'order_ids':[str(x) for x in rows[0]['order_ids']] if rows else [],'found':bool(rows)}
     async def confirm(req):
-        uid=req['customer'].id; b=await req.json(); p=verify(b.get('quote_token'),uid)
+        uid=req['customer'].id; b=await req.json()
+        if not isinstance(b,dict): raise ValueError('invalid_request')
+        p=verify(b.get('quote_token'),uid)
         existing=await db('mini_app_checkout_groups',{'user_id':f'eq.{uid}','checkout_key':'eq.'+p['key'],'select':'order_ids','limit':'1'})
-        if existing: return {'order_ids':existing[0]['order_ids'],'duplicate':True}
+        if existing: return {'order_ids':[str(x) for x in existing[0]['order_ids']],'duplicate':True}
         if time.time()>p['expires']: raise ValueError('quote_expired')
         units=await resolve(await selected(uid)); items=p['items']
         actual=[(r['id'],r['updated_at'],r['product_key'],r['size'],price) for r,_,price in units]
@@ -155,7 +157,7 @@ def setup_checkout(app, prefix, token, bot=None):
                     o=await get_order(oid); messages=[]
                     for admin in ADMIN_IDS:
                         try:
-                            text=f"🔥 НОВЕ ЗАМОВЛЕННЯ №{oid} (Mini App)\n{o['product_name']} / {o['size']}\nДо оплати: {o['price']} грн\n{o['customer_name']} / {o['phone']}\n{o['city']} / {o['warehouse']}\n{o['payment_method']}\nКоментар: {p['comment']}\nСтатус: 🆕 Нове"
+                            text=f"🔥 НОВЕ ЗАМОВЛЕННЯ №{oid} (Mini App)\n{o['product_name']} / {o['size']}\nДо оплати: {o.get('final_price') if o.get('final_price') is not None else o['price']} грн\n{o['customer_name']} / {o['phone']}\n{o['city']} / {o['warehouse']}\n{o['payment_method']}\nКоментар: {p['comment']}\nСтатус: 🆕 Нове"
                             sent=await bot.send_message(admin,text,parse_mode=None,reply_markup=admin_keyboard(oid))
                             messages.append({'chat_id':sent.chat.id,'message_id':sent.message_id})
                         except Exception: logging.warning('Mini App admin notification failed: %s',oid)
@@ -163,6 +165,6 @@ def setup_checkout(app, prefix, token, bot=None):
                 except Exception: logging.warning('Mini App CRM notification failed: %s',oid)
             try: await bot.send_message(uid,'✅ Замовлення оформлено: '+', '.join(map(str,result['order_ids']))+'. Менеджер зв’яжеться з тобою.',parse_mode=None)
             except Exception: logging.warning('Mini App customer notification failed')
-        return result
+        return {**result, 'order_ids':[str(x) for x in result['order_ids']]}
     for method,path,fn in [('GET','/checkout/contacts',contacts),('GET','/checkout/cities',city_search),('GET','/checkout/warehouses',warehouse_search),('POST','/checkout/quote',quote),('POST','/checkout/confirm',confirm),('GET','/checkout/status',status)]:
         app.router.add_route(method,prefix+path,endpoint(fn))

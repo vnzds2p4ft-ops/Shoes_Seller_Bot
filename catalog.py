@@ -28,16 +28,12 @@ async def _fetch_catalog():
     products = []
 
     for item in root.findall(".//item"):
-        if not products:
-            logging.info("FULL XML ITEM: %r", ET.tostring(item, encoding="unicode"))
 
         sizes = []
 
         for param in item.findall("param"):
             name = param.get("name", "").lower().strip()
 
-            if len(products) < 5:
-                logging.info("CRM PARAM: %s | %s", param.attrib, param.text)
 
             if name in ("розмір", "размер", "size"):
                 if param.text:
@@ -61,8 +57,6 @@ async def _fetch_catalog():
             "sizes": sizes,
             "vendor_code": item.findtext("vendorCode", "")
         }
-        if len(products) < 5:
-            logging.info("CRM DESCRIPTION: %s", product["description"])
         products.append(product)
 
     grouped = {}

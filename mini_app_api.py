@@ -4,6 +4,7 @@ import os
 from datetime import datetime, timedelta, timezone
 import aiohttp
 import logging
+import time
 from collections import Counter
 from decimal import Decimal
 from aiohttp import web
@@ -20,6 +21,23 @@ PREFIX = '/api/v1'
 
 
 def setup_mini_app_api(app, token, get_brand, bot=None):
+    cached_source = None
+    cached_rows = []
+    home_cache = None
+    home_expiry = 0.0
+    async def catalog_rows():
+        nonlocal cached_source, cached_rows
+        products = await load_catalog()
+        if products is not cached_source:
+            rows = []
+            for p in products:
+                price = get_price(p)
+                if price is None:
+                    continue
+                rows.append({'product_key':product_key(p),'name':p['name'],'article':p['vendor_code'],'brand':get_brand(p),'price':str(price),'currency':'UAH','sizes':p['sizes'],'pictures':p['pictures'],'available':True})
+            cached_source, cached_rows = products, rows
+        return cached_rows
+
     def error(status, code):
         return web.json_response({'error': code}, status=status)
 
@@ -48,10 +66,12 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         except web.HTTPException as exc:
             response = error(exc.status, 'http_error')
         except Exception:
-            logging.warning('Mini App API request failed')
+            logging.warning('Mini App API request failed: %s', request.method)
             response = error(503, 'temporarily_unavailable')
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Vary'] = 'Origin'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
         if origin == ORIGIN:
             response.headers['Access-Control-Allow-Origin'] = ORIGIN
             response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
@@ -62,7 +82,7 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         return {'id': str(user.id), 'first_name': user.first_name, 'last_name': user.last_name, 'username': user.username, 'photo_url': user.photo_url}
 
     async def health(request):
-        return web.json_response({'status': 'ok', 'version': '1'})
+        return web.json_response({'status': 'ok', 'version': '1', 'release': '1.0.0-beta.1'})
 
     async def auth(request):
         user = request['customer']
@@ -101,28 +121,23 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         if sort not in ('default', 'price_asc', 'price_desc'):
             return error(400, 'invalid_sort')
         rows = []
-        for p in await load_catalog():
-            b = get_brand(p)
-            price = get_price(p)
-            if price is None or (brand and b != brand) or (size and size not in p['sizes']):
+        for row in await catalog_rows():
+            if (brand and row['brand'] != brand) or (size and size not in row['sizes']):
                 continue
-            if not low <= Decimal(str(price)) <= high:
+            if not low <= Decimal(row['price']) <= high:
                 continue
-            if q and not all(word in ' '.join((p['name'], p['vendor_code'], b)).casefold() for word in q.split()):
+            if q and not all(word in ' '.join((row['name'], row['article'], row['brand'])).casefold() for word in q.split()):
                 continue
-            rows.append({'product_key': product_key(p), 'name': p['name'], 'article': p['vendor_code'], 'brand': b, 'price': str(price), 'currency': 'UAH', 'sizes': p['sizes'], 'pictures': p['pictures'], 'available': True})
+            rows.append(row)
         if sort != 'default':
             rows.sort(key=lambda r: (Decimal(r['price']) * (-1 if sort == 'price_desc' else 1), r['product_key']))
         return web.json_response({'items': rows[offset:offset+limit], 'total': len(rows), 'next_offset': offset+limit if offset+limit < len(rows) else None})
 
     async def home(request):
-        products = await load_catalog()
-        rows = []
-        for p in products:
-            price = get_price(p)
-            if price is None:
-                continue
-            rows.append({'product_key': product_key(p), 'name': p['name'], 'article': p['vendor_code'], 'brand': get_brand(p), 'price': str(price), 'sizes': p['sizes'], 'pictures': p['pictures'], 'available': True})
+        nonlocal home_cache, home_expiry
+        if home_cache is not None and time.monotonic() < home_expiry:
+            return web.json_response(home_cache)
+        rows = await catalog_rows()
         recent = []
         history_available = True
         try:
@@ -145,7 +160,10 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         except Exception:
             history_available = False
             logging.warning('Mini App home history unavailable')
-        return web.json_response({'new_items': recent[:8], 'featured': rows[:8], 'history_available': history_available, 'total': len(rows)})
+        result = {'new_items': recent[:8], 'featured': rows[:8], 'history_available': history_available, 'total': len(rows)}
+        if history_available:
+            home_cache, home_expiry = result, time.monotonic() + 45
+        return web.json_response(result)
 
     async def product_detail(request):
         key = request.query.get('key', '')
@@ -171,7 +189,7 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         return web.json_response({'product': row(p), 'description': str(p.get('description') or '')[:20000], 'similar': similar, 'manager': manager})
 
     async def brands(request):
-        counts = Counter(get_brand(p) for p in await load_catalog() if get_price(p) is not None)
+        counts = Counter(row['brand'] for row in await catalog_rows())
         return web.json_response({'items': [{'name': k, 'count': v} for k,v in sorted(counts.items())]})
 
     async def favorites(request):
@@ -275,7 +293,7 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         for row in rows:
             p = resolve(row['product_key'])
             price = get_price(p) if p else None
-            available = price is not None and row['size'] in p['sizes']
+            available = price is not None and row['size'] in p['sizes'] and row['quantity'] <= p.get('size_stock', {}).get(row['size'], 0)
             product = {'product_key': row['product_key'], 'name': p['name'], 'article': p['vendor_code'], 'brand': get_brand(p), 'price': str(price), 'sizes': p['sizes'], 'pictures': p['pictures'], 'available': available} if price is not None else None
             result.append({'id': str(row['id']), 'product_key': row['product_key'], 'size': row['size'], 'quantity': row['quantity'], 'selected': row['selected'], 'available': available, 'product': product})
             if available and row['selected']:
