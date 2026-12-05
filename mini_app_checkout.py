@@ -97,8 +97,8 @@ def setup_checkout(app, prefix, token, bot=None):
         if not city or not re.fullmatch(r'[0-9]{1,8}',number) or kind not in ('branch','locker'): raise ValueError('invalid_delivery')
         return {'items':await warehouses(city,number,kind)}
     async def contacts(req):
-        rows=await db('orders',{'user_id':f"eq.{req['customer'].id}",'select':'customer_name,phone,city,warehouse,np_city_ref,np_warehouse_ref,payment_method','order':'id.desc','limit':'1'})
-        return {'contact':rows[0] if rows else None,'payments':PAYMENTS}
+        from mini_app_profile import saved_contact
+        return {'contact':await saved_contact(req['customer'].id),'payments':PAYMENTS}
     async def quote(req):
         user=req['customer']; uid=user.id; b=await req.json()
         if not isinstance(b,dict): raise ValueError('invalid_request')
