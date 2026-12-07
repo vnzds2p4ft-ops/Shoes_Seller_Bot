@@ -76,6 +76,13 @@ dp.message.register(payment_command, Command("payorder"))
 dp.message.register(open_admin, Command("admin"))
 dp.message.register(find_order, Command("findorder"))
 dp.message.register(find_user, Command("finduser"))
+
+# Dispatcher handlers run before child routers. Register Smart Store commands
+# before the generic message fallback so CRM commands and photo captions reach
+# the existing admin-only handler. Authorization remains in that handler.
+from admin_smart_store import COMMANDS as smart_store_commands, command as smart_store_command
+dp.message.register(smart_store_command, Command(*smart_store_commands))
+dp.message.register(smart_store_command, F.photo, F.caption.startswith("/ssphoto"))
 dp.message.register(receive_broadcast, is_broadcast_reply)
 dp.message.register(receive_edit, is_edit_reply)
 
