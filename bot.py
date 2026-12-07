@@ -39,7 +39,9 @@ from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
-from aiogram.types import Message, CallbackQuery, InputMediaPhoto
+from aiogram.types import (
+    Message, CallbackQuery, InputMediaPhoto, WebAppInfo, MenuButtonWebApp,
+)
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.webhook.aiohttp_server import (
     SimpleRequestHandler,
@@ -53,6 +55,7 @@ MANAGER = os.getenv("MANAGER_USERNAME", "").strip().lstrip("@")
 BASE_URL = os.environ["RENDER_EXTERNAL_URL"]
 SECRET = os.environ["WEBHOOK_SECRET"]
 PORT = int(os.getenv("PORT", "10000"))
+MINI_APP_URL = "https://shoesseller-mini-app.onrender.com"
 
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
@@ -138,53 +141,56 @@ async def new_products_worker():
         await asyncio.sleep(300)
 
 
-def main_menu():
+def mini_app_enabled():
+    return os.getenv("MINI_APP_API_ENABLED", "0") == "1"
+
+
+def welcome_text(private=True):
+    lines = [
+        "🖤 Вітаємо у SHOESSELLER!",
+        "",
+        "Твій стиль. Твій вибір. Твої правила.",
+        "",
+        "👟 Тисячі моделей кросівок",
+        "🔄 Актуальні ціни та наявність",
+    ]
+    if os.getenv("LOYALTY_PUBLIC_ENABLED", "0") == "1":
+        lines.append("💎 До 2% кешбеку за покупки за умовами програми")
+    if os.getenv("REFERRAL_PUBLIC_ENABLED", "0") == "1":
+        lines.append("🎁 По 50 ₴ тобі та другу після його першого виконаного замовлення за умовами програми")
+    lines.extend([
+        "📦 Доставка Новою поштою",
+        "",
+        "Відкривай магазин та обирай свою пару!"
+        if private and mini_app_enabled() else "Обирай потрібний розділ нижче!",
+    ])
+    return "\n".join(lines)
+
+
+def main_menu(private=False):
     kb = InlineKeyboardBuilder()
-
-    kb.button(
-        text="👟 Каталог кросівок",
-        callback_data="catalog"
-    )
-
-    kb.button(
-        text="🔥 Новинки",
-        callback_data="new"
-    )
-
-    kb.button(
-        text="🔎 Знайти модель",
-        callback_data="search"
-    )
-
-    kb.button(
-        text="📦 Наявність розмірів",
-        callback_data="sizes"
-    )
-
-    kb.button(
-        text="❤️ Обране",
-        callback_data="favorites"
-    )
-    
-    kb.button(
-        text="📦 Мої замовлення",
-        callback_data="my_orders"
-    )
-
-    kb.button(text="💎 Мої бонуси", callback_data="lc:open")
-
-    kb.button(
-        text="🔔 Сповіщення",
-        callback_data="sub:menu"
-    )
-    
-    kb.button(
-        text="📩 Зв'язатися з менеджером",
-        callback_data="contact"
-    )
-
-    kb.adjust(1)
-
+    show_app = private and mini_app_enabled()
+    if show_app:
+        kb.button(
+            text="🛍 Відкрити магазин",
+            web_app=WebAppInfo(url=MINI_APP_URL),
+        )
+    for text, callback_data in (
+        ("👟 Каталог", "catalog"),
+        ("🔥 Новинки", "new"),
+        ("🔎 Знайти модель", "search"),
+        ("📏 Розміри", "sizes"),
+        ("❤️ Обране", "favorites"),
+        ("📦 Мої замовлення", "my_orders"),
+        ("💎 Мої бонуси", "lc:open"),
+        ("🔔 Сповіщення", "sub:menu"),
+        ("📩 Зв'язатися з менеджером", "contact"),
+    ):
+        kb.button(text=text, callback_data=callback_data)
+    if show_app:
+        kb.adjust(1, 2, 2, 2, 2, 1)
+    else:
+        kb.adjust(2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -472,10 +478,8 @@ async def start(message: Message, state: FSMContext):
     search_users.discard(message.from_user.id)
 
     await message.answer(
-        "👟 Вітаємо у SHOESSELLER!\n\n"
-        "Твій стиль. Твій вибір.\n\n"
-        "Обирай потрібний розділ нижче:",
-        reply_markup=main_menu()
+        welcome_text(),
+        reply_markup=main_menu(private=True)
     )
 
 
@@ -490,7 +494,7 @@ async def home(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer(
         "👟 SHOESSELLER\n\n"
         "Обирай, що тебе цікавить:",
-        reply_markup=main_menu()
+        reply_markup=main_menu(private=callback.message.chat.type == "private")
     )
 
 
@@ -1448,7 +1452,7 @@ async def search_page(callback: CallbackQuery):
 async def unknown(message: Message):
     await message.answer(
         "Скористайся кнопками меню SHOESSELLER 👟",
-        reply_markup=main_menu()
+        reply_markup=main_menu(private=message.chat.type == "private")
     )
 
 
@@ -1460,6 +1464,19 @@ async def on_startup(bot: Bot):
         secret_token=SECRET,
         allowed_updates=dp.resolve_used_update_types()
     )
+
+    if mini_app_enabled():
+        try:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="🛍 Магазин",
+                    web_app=WebAppInfo(url=MINI_APP_URL),
+                ),
+                request_timeout=10,
+            )
+            logging.info("SHOESSELLER menu button configured")
+        except Exception:
+            logging.warning("Could not configure default Mini App menu button", exc_info=True)
 
     new_products_task = asyncio.create_task(
         new_products_worker()
