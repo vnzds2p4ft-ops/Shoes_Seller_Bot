@@ -28,6 +28,8 @@ from admin_smart_store import router as smart_store_router
 
 router = Router()
 router.include_router(smart_store_router)
+from admin_smart_marketing import router as marketing_router
+router.include_router(marketing_router)
 router.include_router(returns_router)
 router.include_router(loyalty_router)
 from admin_promocodes import router as promo_router
@@ -58,6 +60,7 @@ def admin_menu():
     buttons = [
         ("📊 Статистика", "ap:stats"),
         ("🛍 Вітрина", "ss:home"),
+        ("📣 Smart Marketing", "sm:home"),
         ("🆕 Нові замовлення", "ap:new"),
         ("📦 Активні замовлення", "ap:active"),
         ("⚠️ Повернення", "rt:home"),

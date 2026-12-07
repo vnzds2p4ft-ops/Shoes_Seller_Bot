@@ -83,6 +83,8 @@ dp.message.register(find_user, Command("finduser"))
 from admin_smart_store import COMMANDS as smart_store_commands, command as smart_store_command
 dp.message.register(smart_store_command, Command(*smart_store_commands))
 dp.message.register(smart_store_command, F.photo, F.caption.startswith("/ssphoto"))
+from admin_smart_marketing import COMMANDS as marketing_commands, command as marketing_command
+dp.message.register(marketing_command, Command(*marketing_commands))
 dp.message.register(receive_broadcast, is_broadcast_reply)
 dp.message.register(receive_edit, is_edit_reply)
 
@@ -102,6 +104,7 @@ np_tracking_task = None
 np_notifications_task = None
 np_auto_complete_task = None
 np_return_tasks = []
+marketing_task = None
 new_products_lock = asyncio.Lock()
 
 
@@ -1464,7 +1467,7 @@ async def unknown(message: Message):
 
 
 async def on_startup(bot: Bot):
-    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks, marketing_task
 
     await bot.set_webhook(
         url=f"{BASE_URL.rstrip('/')}/webhook",
@@ -1492,6 +1495,9 @@ async def on_startup(bot: Bot):
     broadcast_recovery_task = asyncio.create_task(
         recovery_loop(bot)
     )
+    if os.getenv("SMART_MARKETING_ENABLED", "0") == "1":
+        from smart_marketing import worker
+        marketing_task = asyncio.create_task(worker(bot, get_brand))
     if os.getenv("NP_TRACKING_ENABLED", "0") == "1":
         np_tracking_task = asyncio.create_task(tracking_loop())
     if os.getenv("NP_NOTIFICATIONS_ENABLED", "0") == "1":
@@ -1506,7 +1512,7 @@ async def on_startup(bot: Bot):
 
 
 async def on_shutdown():
-    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks, marketing_task
 
     tasks = [
         task for task in (
@@ -1515,6 +1521,7 @@ async def on_shutdown():
             np_tracking_task,
             np_notifications_task,
             np_auto_complete_task,
+            marketing_task,
             *np_return_tasks
         )
         if task is not None
@@ -1533,6 +1540,7 @@ async def on_shutdown():
     np_notifications_task = None
     np_auto_complete_task = None
     np_return_tasks = []
+    marketing_task = None
 
 
 async def health(request):

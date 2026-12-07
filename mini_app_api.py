@@ -82,7 +82,7 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         return {'id': str(user.id), 'first_name': user.first_name, 'last_name': user.last_name, 'username': user.username, 'photo_url': user.photo_url}
 
     async def health(request):
-        return web.json_response({'status': 'ok', 'version': '1', 'release': '1.1.0-smart-store'})
+        return web.json_response({'status': 'ok', 'version': '1', 'release': '1.2.0-marketing-pilot'})
 
     async def auth(request):
         user = request['customer']
@@ -320,6 +320,8 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
     setup_orders(app, PREFIX, get_brand)
     from smart_store import setup_smart_store
     setup_smart_store(app, PREFIX, catalog_rows)
+    from smart_marketing import setup_marketing
+    setup_marketing(app, PREFIX)
     app.middlewares.append(boundary)
     for method, path, handler in [('GET','/cart',cart),('POST','/cart',cart),('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/product',product_detail),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
         app.router.add_route(method, PREFIX+path, handler)
