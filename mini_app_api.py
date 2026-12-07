@@ -34,7 +34,7 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
                 price = get_price(p)
                 if price is None:
                     continue
-                rows.append({'product_key':product_key(p),'name':p['name'],'article':p['vendor_code'],'brand':get_brand(p),'price':str(price),'currency':'UAH','sizes':p['sizes'],'pictures':p['pictures'],'available':True})
+                rows.append({'product_key':product_key(p),'name':p['name'],'article':p['vendor_code'],'brand':get_brand(p),'price':str(price),'currency':'UAH','sizes':p['sizes'],'pictures':p['pictures'],'available':True,'gender':p.get('gender'),'season':p.get('season')})
             cached_source, cached_rows = products, rows
         return cached_rows
 
@@ -52,7 +52,7 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
             if request.method == 'OPTIONS':
                 response = web.Response(status=204)
             else:
-                if request.path != PREFIX + '/health':
+                if request.path != PREFIX + '/health' and not (request.method in ('GET','HEAD') and request.path.startswith(PREFIX + '/smart-store/image/')):
                     auth = request.headers.get('Authorization', '')
                     if not auth.startswith('tma '):
                         raise PermissionError
@@ -82,7 +82,7 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         return {'id': str(user.id), 'first_name': user.first_name, 'last_name': user.last_name, 'username': user.username, 'photo_url': user.photo_url}
 
     async def health(request):
-        return web.json_response({'status': 'ok', 'version': '1', 'release': '1.0.0-beta.1'})
+        return web.json_response({'status': 'ok', 'version': '1', 'release': '1.1.0-smart-store'})
 
     async def auth(request):
         user = request['customer']
@@ -120,8 +120,18 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
         sort = request.query.get('sort', 'default')
         if sort not in ('default', 'price_asc', 'price_desc'):
             return error(400, 'invalid_sort')
+        gender = request.query.get('gender', '')
+        season = request.query.get('season', '')
+        from smart_store import GENDERS, SEASONS, CatalogIndex, catalog_tags
+        if (gender and gender not in GENDERS) or (season and season not in SEASONS):
+            return error(400, 'invalid_classification')
+        source = await catalog_rows()
+        if gender or season:
+            source = CatalogIndex(source, await catalog_tags()).rows
         rows = []
-        for row in await catalog_rows():
+        for row in source:
+            if (gender and row.get('gender') != gender) or (season and row.get('season') != season):
+                continue
             if (brand and row['brand'] != brand) or (size and size not in row['sizes']):
                 continue
             if not low <= Decimal(row['price']) <= high:
@@ -308,6 +318,8 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
     setup_club(app, PREFIX, bot)
     from mini_app_orders import setup_orders
     setup_orders(app, PREFIX, get_brand)
+    from smart_store import setup_smart_store
+    setup_smart_store(app, PREFIX, catalog_rows)
     app.middlewares.append(boundary)
     for method, path, handler in [('GET','/cart',cart),('POST','/cart',cart),('GET','/health',health),('POST','/auth/telegram',auth),('GET','/me',me),('GET','/catalog',catalog),('GET','/home',home),('GET','/product',product_detail),('GET','/brands',brands),('GET','/favorites',favorites),('POST','/favorites',favorite_write)]:
         app.router.add_route(method, PREFIX+path, handler)
