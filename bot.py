@@ -155,7 +155,7 @@ def welcome_text(private=True):
         "🔄 Актуальні ціни та наявність",
     ]
     if os.getenv("LOYALTY_PUBLIC_ENABLED", "0") == "1":
-        lines.append("💎 До 2% кешбеку за покупки за умовами програми")
+        lines.append("💎 Отримуй кешбек за покупки")
     if os.getenv("REFERRAL_PUBLIC_ENABLED", "0") == "1":
         lines.append("🎁 По 50 ₴ тобі та другу після його першого виконаного замовлення за умовами програми")
     lines.extend([

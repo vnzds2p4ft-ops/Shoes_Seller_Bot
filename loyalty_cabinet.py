@@ -55,7 +55,7 @@ def cabinet_text(data: dict) -> str:
     discount = data["discount"]
     live = os.getenv("LOYALTY_PUBLIC_ENABLED", "0") == "1" or str(account["user_id"]) in {x.strip() for x in os.getenv("ADMIN_IDS", "").split(",")}
     discount_text = (f"{discount}%" + ("" if live else " (незабаром)")) if discount else "відсутня"
-    cashback_text = ("2%" if live else "2% (незабаром)") if data["cashback_rate"] else "0%"
+    cashback_text = ("за покупки" if live else "незабаром") if data["cashback_rate"] else "не нараховується за персональної знижки"
     return (
         "💎 БОНУСНИЙ КАБІНЕТ\n\n"
         "Твій стиль — твоя вигода\n\n"
