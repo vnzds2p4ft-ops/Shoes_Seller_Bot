@@ -331,6 +331,21 @@ async def deliver_message(
             if stop_event.is_set():
                 raise WorkerLeaseLost("Worker stopped before delivery")
 
+            # Reserve once per logical delivery; ambiguous or failed sends still count conservatively.
+            if attempt == 0:
+                try:
+                    reserved = await database_request("POST", "rpc/smart_marketing_claim_manual", data={"p_broadcast_id":broadcast_id,"p_user_id":user_id})
+                except Exception:
+                    logging.exception("Shared marketing gate unavailable")
+                    return "skipped", "Не вдалося перевірити спільний ліміт"
+                if reserved is not True:
+                    return "skipped", "Ліміт, тихі години, відсутня згода або повтор"
+            # Even a test recipient must still consent on retry.
+            if await database_request("POST", "rpc/can_receive_broadcast", data={"p_user_id":user_id}) is not True:
+                return "skipped", "Користувач не підписаний або недоступний"
+            if stop_event.is_set():
+                raise WorkerLeaseLost("Worker stopped before delivery")
+
             _next_send_at = asyncio.get_running_loop().time() + SEND_INTERVAL
 
             try:
