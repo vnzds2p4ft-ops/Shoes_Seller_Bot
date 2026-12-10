@@ -1,4 +1,4 @@
-"""Smart Marketing 1.2: admin-only pilot. SQL owns claim and frequency gate."""
+"""Smart Marketing 1.2.1: consent-gated delivery. SQL owns claim and frequency gate."""
 import asyncio
 import logging
 import os
@@ -43,6 +43,12 @@ async def eligible_ids():
     rows=await all_rows('smart_marketing_test_users',{'select':'user_id','order':'user_id.asc'},500)
     return admins() & {int(r['user_id']) for r in rows}
 
+async def mode_allows(uid, st=None):
+    st = st or await settings()
+    if not st: return False
+    if st['delivery_mode']=='subscribed': return True
+    return st['delivery_mode']=='admin_only' and uid in await eligible_ids()
+
 async def get_user(uid):
     rows=await db('bot_users',{**scope(uid),'select':'user_id,first_seen,last_seen,broadcast_subscribed,broadcast_subscribed_at,is_blocked'})
     return rows[0] if rows else None
@@ -53,9 +59,10 @@ async def clear_activity(uid):
     await db('smart_marketing_activity',scope(uid),'DELETE')
 
 async def touch(uid):
-    if (os.getenv('SMART_MARKETING_ENABLED','0')!='1' or uid not in await eligible_ids() or not consenting(await get_user(uid))):
+    if not consenting(await get_user(uid)):
         await clear_activity(uid)
         return False
+    if not await mode_allows(uid): return False
     await db('smart_marketing_activity',{'on_conflict':'user_id'},'POST',{'user_id':uid,'last_app_seen_at':iso(now())},True)
     return True
 
@@ -159,10 +166,9 @@ async def finish(d,result,error=None,retry=60,message_id=None):
 
 async def deliver(bot,d,allowed,brand,index,new):
     uid=int(d['user_id'])
-    if uid not in allowed or uid not in admins():return
     st=await settings()
-    if not st or not st['enabled'] or st['delivery_mode']!='admin_only' or os.getenv('SMART_MARKETING_ENABLED','0')!='1':return
-    if uid not in await eligible_ids():return
+    if not st or not st['enabled'] or os.getenv('SMART_MARKETING_ENABLED','0')!='1':return
+    if not await mode_allows(uid,st):return
     # Recheck the original qualifying episode and consent before the atomic SQL claim.
     s=await user_state(uid); t=now(); valid=False
     if s and d.get('scenario_key'):
@@ -179,12 +185,13 @@ async def deliver(bot,d,allowed,brand,index,new):
     claimed=await db('smart_marketing_deliveries',{'id':'eq.'+str(d['id']),'status':'eq.sending','limit':'1'})
     if not claimed:return
     d=claimed[0]
-    if uid not in admins() or uid not in await eligible_ids() or not consenting(await get_user(uid)):
+    st=await settings()
+    if not st or not st['enabled'] or os.getenv('SMART_MARKETING_ENABLED','0')!='1' or not await mode_allows(uid,st) or not consenting(await get_user(uid)):
         await finish(d,'cancelled','recipient no longer eligible');return
     # SQL claim serialized; never retry an ambiguous network outcome.
-    markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=d['button_text'],web_app=WebAppInfo(url=APP_URL+'/?'+urlencode({'sm':d['tracking_token'],'target':d['target']})))]])
+    markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=d['button_text'],web_app=WebAppInfo(url=APP_URL+'/?'+urlencode({'sm':d['tracking_token'],'target':d['target']})))],[InlineKeyboardButton(text='🔕 Відписатися від розсилок',callback_data='sub:off')]])
     try:
-        msg=await bot.send_message(uid,d['message_text'],reply_markup=markup,request_timeout=20)
+        msg=await bot.send_message(uid,d['message_text'],reply_markup=markup,request_timeout=20,parse_mode=None)
     except TelegramRetryAfter as exc:
         await finish(d,'retry','telegram rate limited',max(1,int(exc.retry_after)))
     except (TelegramForbiddenError,TelegramBadRequest):
@@ -196,12 +203,23 @@ async def deliver(bot,d,allowed,brand,index,new):
     else:
         await finish(d,'sent',message_id=msg.message_id)
 
+_candidate_cursor=0
+
 async def cycle(bot,brand):
+    global _candidate_cursor
     await rpc('smart_marketing_recover')
     st=await settings()
-    if not st or not st['enabled'] or st['delivery_mode']!='admin_only':return
-    allowed=await eligible_ids()
-    if not allowed:return
+    if not st or not st['enabled'] or os.getenv('SMART_MARKETING_ENABLED','0')!='1':return
+    pilot=st['delivery_mode']=='admin_only'
+    if pilot:
+        allowed=await eligible_ids()
+        if not allowed:return
+    elif st['delivery_mode']=='subscribed':
+        # Bounded keyset scan; subsequent cycles continue where the previous one ended.
+        rows=await db('bot_users',{'select':'user_id','broadcast_subscribed':'eq.true','is_blocked':'eq.false','user_id':'gt.'+str(_candidate_cursor),'order':'user_id.asc','limit':'100'})
+        allowed={int(r['user_id']) for r in rows}
+        _candidate_cursor=max(allowed) if len(rows)==100 else 0
+    else:return
     t=now()
     await db('smart_marketing_deliveries',{'status':'eq.pending','expires_at':'lte.'+iso(t)},'PATCH',{'status':'cancelled','last_error':'expired'})
     await db('smart_marketing_campaigns',{'status':'eq.scheduled','expires_at':'lte.'+iso(t)},'PATCH',{'status':'completed','updated_at':iso(t)})
@@ -223,14 +241,16 @@ async def cycle(bot,brand):
                 await db('smart_marketing_deliveries',{**scope(uid),'status':'eq.pending'},'PATCH',{'status':'cancelled','last_error':'opted out or blocked'})
         except Exception:
             logging.warning('Smart Marketing candidate evaluation failed',exc_info=False)
-    pending=await db('smart_marketing_deliveries',{'user_id':'in.('+','.join(map(str,sorted(allowed)))+')','status':'eq.pending','due_at':'lte.'+iso(now()),'order':'due_at.asc,id.asc','limit':'25'})
+    filt={'status':'eq.pending','due_at':'lte.'+iso(now()),'order':'due_at.asc,id.asc','limit':'25'}
+    if pilot: filt['user_id']='in.('+','.join(map(str,sorted(allowed)))+')'
+    pending=await db('smart_marketing_deliveries',filt)
     for d in pending:
         try:await deliver(bot,d,allowed,brand,index,new)
         except Exception:logging.warning('Smart Marketing delivery processing failed',exc_info=False)
         await asyncio.sleep(.3)
 
 async def worker(bot,brand):
-    logging.info('Smart Marketing pilot worker started (admin-only)')
+    logging.info('Smart Marketing 1.2.1 worker started')
     while True:
         try:await cycle(bot,brand)
         except asyncio.CancelledError:raise
@@ -242,7 +262,7 @@ def setup_marketing(app,prefix):
     async def activity(req):
         return web.json_response({'recorded':await touch(req['customer'].id)})
     async def opened(req):
-        if os.getenv('SMART_MARKETING_ENABLED','0')!='1' or req['customer'].id not in await eligible_ids():
+        if not await mode_allows(req['customer'].id):
             return web.json_response({'recorded':False})
         body=await req.json()
         try: token=str(uuid.UUID(body['token']))

@@ -1,4 +1,4 @@
-"""Admin-only pilot controls. No public delivery mode until legacy broadcasts share the gate."""
+"""Smart Marketing 1.2.1 controls."""
 import os
 import logging
 from collections import Counter
@@ -12,7 +12,7 @@ from smart_marketing import db, all_rows, settings, admins, eligible_ids, now, i
 router=Router()
 LABELS={'abandoned_cart':'🛒 Покинуті кошики','inactive_14':'👥 Неактивні 14 днів','inactive_30':'👥 Неактивні 30 днів','inactive_60':'👥 Неактивні 60 днів','bonus_reminder':'💎 Нагадування про бонуси','personal_offer':'🎯 Персональні пропозиції','new_arrivals':'🔥 Автоматичні новинки'}
 COMMANDS=('smsettings','smscenario','smcampaign','smschedule','smtest','smcampaignedit')
-HELP='''📣 SMART MARKETING — тестовий режим
+HELP='''📣 SMART MARKETING
 Команди тільки в особистому чаті адміністратора. Розділювач |.
 /smtest add — додати себе до тестових отримувачів
 /smtest remove — прибрати себе
@@ -24,7 +24,7 @@ HELP='''📣 SMART MARKETING — тестовий режим
 Цілі: home, cart, club, catalog, new.
 Сегменти: all, new (7 днів без покупок), buyers (1+), regular (2+), inactive (30 днів), vip (5+ завершених).
 Ключі сценаріїв: abandoned_cart, inactive_14, inactive_30, inactive_60, bonus_reminder, personal_offer, new_arrivals.
-Час Києва. Усі нові кампанії — чернетки. Лише адміністратори з тестового списку та згодою на рекламу можуть отримувати повідомлення.'''
+Час Києва. Усі нові кампанії — чернетки. Режим аудиторії обирається в налаштуваннях. Згода на рекламу обов’язкова.'''
 
 async def home(message):
     st=await settings()
@@ -32,7 +32,7 @@ async def home(message):
     allowed=await eligible_ids()
     rows=await db('smart_marketing_scenarios',{'order':'scenario_key.asc'})
     text=('📣 SMART MARKETING\n\n'+('🟢 Автоматизація увімкнена' if st['enabled'] else '⚪ Автоматизація вимкнена')+
-          '\n🧪 Лише тестові адміністратори: '+str(len(allowed))+'\nWorker Render: '+('увімкнено' if os.getenv('SMART_MARKETING_ENABLED','0')=='1' else 'вимкнено')+
+          '\nАудиторія: '+('підписані покупці' if st['delivery_mode']=='subscribed' else 'тестові адміністратори: '+str(len(allowed)))+'\nWorker Render: '+('увімкнено' if os.getenv('SMART_MARKETING_ENABLED','0')=='1' else 'вимкнено')+
           '\nАктивні сценарії: '+str(sum(bool(r['enabled']) for r in rows))+'/7')
     await message.answer(text,reply_markup=kb(('⚙️ Сценарії','sm:scenarios'),('📅 Кампанії','sm:campaigns'),('📊 Аналітика','sm:stats'),('⚙️ Налаштування','sm:settings'),('🧪 Тестові отримувачі','sm:test'),('📖 Усі команди','sm:help'),('⬅️ Адмін-панель','ap:home')))
 
@@ -64,7 +64,7 @@ async def analytics(message):
     counts=Counter(r['status'] for r in deliveries); ids={r['id'] for r in deliveries}; opened={r['delivery_id'] for r in opens}&ids
     orders=[r for r in attributed if r['delivery_id'] in ids]
     # Orders are attributed, not proven incremental revenue. No customer identifiers in stats.
-    text=f"📊 За 30 днів (тестовий режим)\nНадіслано: {counts['sent']}\nУ черзі: {counts['pending']}\nПомилки: {counts['failed']}\nНевідомий результат: {counts['unknown']}\nСкасовано: {counts['cancelled']}\nПідтверджені переходи: {len(opened)}\nПов’язані замовлення: {len(orders)}\nКонверсія переходів: {len(opened)/counts['sent']*100:.1f}%" if counts['sent'] else f"📊 За 30 днів (тестовий режим)\nНадіслано: 0\nУ черзі: {counts['pending']}\nПомилки: {counts['failed']}\nНевідомий результат: {counts['unknown']}\nСкасовано: {counts['cancelled']}\nПідтверджені переходи: {len(opened)}\nПов’язані замовлення: {len(orders)}"
+    text=f"📊 За 30 днів\nНадіслано: {counts['sent']}\nУ черзі: {counts['pending']}\nПомилки: {counts['failed']}\nНевідомий результат: {counts['unknown']}\nСкасовано: {counts['cancelled']}\nПідтверджені переходи: {len(opened)}\nПов’язані замовлення: {len(orders)}\nКонверсія переходів: {len(opened)/counts['sent']*100:.1f}%" if counts['sent'] else f"📊 За 30 днів\nНадіслано: 0\nУ черзі: {counts['pending']}\nПомилки: {counts['failed']}\nНевідомий результат: {counts['unknown']}\nСкасовано: {counts['cancelled']}\nПідтверджені переходи: {len(opened)}\nПов’язані замовлення: {len(orders)}"
     for key in SCENARIOS:
         subset=[r for r in deliveries if r['scenario_key']==key]; si={r['id'] for r in subset}
         text+=f"\n{LABELS[key]}: {sum(r['status']=='sent' for r in subset)} / {len(si&opened)} / {sum(o['delivery_id'] in si for o in orders)}"
@@ -93,10 +93,18 @@ async def callback(c:CallbackQuery):
                 if not val:await db('smart_marketing_deliveries',{'scenario_key':'eq.'+key,'status':'eq.pending'},'PATCH',{'status':'cancelled','last_error':'scenario disabled'})
             await scenario_card(m,key)
         elif action=='settings':
-            st=await settings(); await m.answer(f"Режим: лише тестові адміністратори\nІнтервал: {st['min_gap_hours']} год\nМакс. за 7 днів: {st['max_per_7_days']}\nТиша: {st['quiet_start_hour']:02d}:00–{st['quiet_end_hour']:02d}:00 (Київ)",reply_markup=kb((('⚪ Вимкнути' if st['enabled'] else '🟢 Увімкнути тестовий режим'),'sm:global:'+('off' if st['enabled'] else 'on')),('📖 Редагування','sm:help'),('⬅️ Smart Marketing','sm:home')))
+            st=await settings()
+            mode='Підписані покупці' if st['delivery_mode']=='subscribed' else 'Тестові адміністратори'
+            await m.answer(f"Режим: {mode}\nІнтервал: {st['min_gap_hours']} год\nМакс. за 7 днів: {st['max_per_7_days']}\nТиша: {st['quiet_start_hour']:02d}:00–{st['quiet_end_hour']:02d}:00 (Київ)",reply_markup=kb((('⚪ Вимкнути' if st['enabled'] else '🟢 Увімкнути'),'sm:global:'+('off' if st['enabled'] else 'on')),('👥 Аудиторія: підписані','sm:mode:subscribed'),('🧪 Аудиторія: тест','sm:mode:admin_only'),('📖 Редагування','sm:help'),('⬅️ Smart Marketing','sm:home')))
+        elif action=='mode' and len(parts)==3 and parts[2] in ('subscribed','admin_only'):
+            st=await settings()
+            if st['enabled']:raise ValueError('Спочатку вимкни автоматизацію.')
+            await db('smart_marketing_settings',{'id':'eq.1','enabled':'eq.false'},'PATCH',{'delivery_mode':parts[2],'updated_at':iso(now())})
+            await home(m)
         elif action=='global' and len(parts)==3 and parts[2] in ('on','off'):
-            if parts[2]=='on' and not await eligible_ids():raise ValueError('Спочатку додай тестового адміністратора.')
-            await db('smart_marketing_settings',{'id':'eq.1'},'PATCH',{'enabled':parts[2]=='on','delivery_mode':'admin_only','updated_at':iso(now())});await home(m)
+            st=await settings()
+            if parts[2]=='on' and st['delivery_mode']=='admin_only' and not await eligible_ids():raise ValueError('Спочатку додай тестового адміністратора.')
+            await db('smart_marketing_settings',{'id':'eq.1','delivery_mode':'eq.'+st['delivery_mode']},'PATCH',{'enabled':parts[2]=='on','updated_at':iso(now())});await home(m)
         elif action=='test':await m.answer('Тестові адміністратори: '+str(len(await eligible_ids()))+'\nПотрібна активна підписка на рекламні повідомлення.',reply_markup=kb(('➕ Додати себе','sm:testadd'),('➖ Прибрати себе','sm:testremove'),('⬅️ Smart Marketing','sm:home')))
         elif action in ('testadd','testremove'):
             await test_user(c.from_user.id,action=='testadd');await m.answer('✅ Збережено.',reply_markup=back())
