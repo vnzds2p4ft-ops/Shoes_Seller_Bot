@@ -62,6 +62,8 @@ def admin_menu():
     buttons = [
         ("📊 Статистика", "ap:stats"),
         ("💰 Фінанси", "ap:finance:all"),
+        ("👥 Аналітика клієнтів", "ap:insights:customers:all"),
+        ("👟 Аналітика товарів", "ap:insights:products:all"),
         ("🛍 Вітрина", "ss:home"),
         ("📣 Smart Marketing", "sm:home"),
         ("🆕 Нові замовлення", "ap:new"),
@@ -341,3 +343,165 @@ async def finance_help(callback: CallbackQuery):
         return
     await safe_answer(callback)
     await callback.message.answer(FINANCE_HELP, parse_mode=None, reply_markup=finance_keyboard("all"))
+
+
+# Smart Analytics 1.3.3 — admin-only, read-only snapshot.
+async def customer_product_report(section, period):
+    from collections import Counter, defaultdict
+    from decimal import Decimal
+    from datetime import datetime, timedelta
+    from html import escape
+    from admin_stats import fetch_rows, get_period, in_period, parse_date, order_amount, money, KYIV
+    import asyncio
+
+    start, end = get_period(period)
+    zero = Decimal("0")
+    orders = await fetch_rows("orders", "id,user_id,status,price,final_price,created_at,product_key,product_name,article,size,np_return_status", "id.asc", precise=True)
+    selected = [o for o in orders if in_period(o["created_at"],start,end)]
+    completed = [o for o in selected if o["status"] == "completed" and o.get("np_return_status") == "none"]
+    lifetime = [o for o in orders if o["status"] == "completed" and o.get("np_return_status") == "none"]
+    def label(value):
+        return escape(" ".join(str(value or "—").split())[:48])
+    def percent(n,d):
+        return f"{100*n/d:.1f}%" if d else "—"
+    def model(o):
+        return o.get("product_key") or o.get("article") or o.get("product_name")
+    names = {model(o):o.get("product_name") or o.get("article") or model(o) for o in orders if model(o)}
+    lines = [("👥 АНАЛІТИКА КЛІЄНТІВ" if section=="customers" else "👟 АНАЛІТИКА ТОВАРІВ"), PERIODS[period], ""]
+    if section == "customers":
+        users, activity, cart = await asyncio.gather(
+            fetch_rows("bot_users","user_id,first_seen,last_seen,broadcast_subscribed,is_blocked","user_id.asc"),
+            fetch_rows("smart_marketing_activity","user_id,last_app_seen_at","user_id.asc"),
+            fetch_rows("mini_app_cart","id,user_id,updated_at,quantity","id.asc"))
+        first_buy = {}
+        last_order = {}
+        total_by = defaultdict(lambda:zero)
+        order_counts = Counter()
+        for o in orders:
+            uid = o["user_id"]
+            t = parse_date(o["created_at"])
+            if t and (uid not in last_order or t>last_order[uid]):
+                last_order[uid] = t
+        for o in lifetime:
+            uid = o["user_id"]
+            t = parse_date(o["created_at"])
+            if t and (uid not in first_buy or t<first_buy[uid]):
+                first_buy[uid] = t
+            total_by[uid] += order_amount(o)
+            order_counts[uid] += 1
+        active = {u["user_id"] for u in users if u.get("last_seen") and in_period(u["last_seen"],start,end)}
+        active.update(a["user_id"] for a in activity if a.get("last_app_seen_at") and in_period(a["last_app_seen_at"],start,end))
+        registered = {u["user_id"] for u in users if u.get("first_seen") and in_period(u["first_seen"],start,end)}
+        active &= {u["user_id"] for u in users}
+        purchasers = {o["user_id"] for o in completed}
+        new_buyers = {uid for uid in purchasers if uid in first_buy and (start is None or start<=first_buy[uid]<end)}
+        repeat = {uid for uid in purchasers if order_counts[uid]>=2}
+        repeat_period = purchasers-new_buyers
+        cart_latest = {}
+        for row in cart:
+            if (row.get("quantity") or 0)<=0:
+                continue
+            t = parse_date(row["updated_at"])
+            uid = row["user_id"]
+            if t and (uid not in cart_latest or t>cart_latest[uid]):
+                cart_latest[uid] = t
+        cutoff = datetime.now(KYIV)-timedelta(hours=24)
+        abandoned = {uid for uid,t in cart_latest.items() if t<=cutoff and (uid not in last_order or last_order[uid]<t)}
+        lines.extend([
+            f"Усього зареєстровано: {len(users)}",
+            f"Нові реєстрації: {len(registered)}",
+            f"Остання активність за період: {len(active)}",
+            f"Покупці за період: {len(purchasers)}",
+            f"Перші покупки: {len(new_buyers)}",
+            f"Покупці з попередніх періодів: {len(repeat_period)}",
+            f"Покупці з 2+ замовленнями за весь час: {len(repeat)}",
+            f"Частка активних із покупкою: {percent(len(active & purchasers),len(active))}",
+            "",
+            "📊 За весь час / поточний стан",
+            f"Зареєстровані з покупкою: {percent(len(set(first_buy)&{u['user_id'] for u in users}),len(users))}",
+            f"Повторні покупці серед усіх покупців: {percent(sum(n>=2 for n in order_counts.values()),len(order_counts))}",
+            f"Середній оборот на покупця (LTV за оборотом): {money(sum(total_by.values(),zero)/len(total_by) if total_by else zero)} грн",
+            f"Підписані та незаблоковані: {sum(bool(u['broadcast_subscribed']) and not u['is_blocked'] for u in users)}",
+            f"Користувачів із кошиком: {len(cart_latest)}",
+            f"Ймовірно покинуті кошики (24+ год): {len(abandoned)}",
+            "",
+            "🏆 Топ покупців за оборотом (весь час):",
+        ])
+        lines.extend(f"• ID {uid}: {money(total)} грн / {order_counts[uid]} зам." for uid,total in sorted(total_by.items(),key=lambda pair:(-pair[1],pair[0]))[:5])
+        if not total_by:
+            lines.append("Немає даних.")
+        lines.extend(["", "Покупки — виконані без ознак повернення, за датою створення; старі ціни можуть бути price. LTV — оборот, не прибуток. Активність — остання зафіксована дія, не повна історія сесій. Кошики — поточний стан, без історичної конверсії."])
+    else:
+        favorites, views, finance = await asyncio.gather(
+            fetch_rows("favorites","user_id,product_key,product_name,created_at","user_id.asc,product_key.asc"),
+            fetch_rows("smart_store_recent_views","user_id,product_key,article,last_viewed_at","user_id.asc,product_key.asc"),
+            fetch_rows("analytics_order_finance","id,order_id,purchase_cost,received,customer_refund,supplier_recovery,settled","id.asc",precise=True))
+        counts = Counter(model(o) for o in completed if model(o))
+        sizes = Counter(str(o["size"]) for o in completed if o.get("size"))
+        revenue = defaultdict(lambda:zero)
+        for o in completed:
+            if model(o):
+                revenue[model(o)] += order_amount(o)
+        fav_counts = Counter(r["product_key"] for r in favorites if r.get("product_key"))
+        for r in favorites:
+            if r.get("product_key") and r.get("product_name"):
+                names.setdefault(r["product_key"],r["product_name"])
+        view_counts = Counter(r["product_key"] for r in views if r.get("product_key") and r.get("last_viewed_at") and in_period(r["last_viewed_at"],start,end))
+        for r in views:
+            if r.get("product_key") and r.get("article"):
+                names.setdefault(r["product_key"],r["article"])
+        latest = {r["order_id"]:r for r in finance}
+        gross = defaultdict(lambda:zero)
+        covered = 0
+        for o in completed:
+            r = latest.get(o["id"])
+            if r and r["settled"] and model(o):
+                gross[model(o)] += Decimal(str(r["received"]))-Decimal(str(r["customer_refund"]))-Decimal(str(r["purchase_cost"]))+Decimal(str(r["supplier_recovery"]))
+                covered += 1
+        lines.extend([f"Виконано без ознак повернення: {len(completed)}",f"Різних моделей: {len(counts)}",f"Скасовані: {sum(o['status']=='cancelled' for o in selected)}",f"З ознакою повернення: {sum(o.get('np_return_status') not in (None,'none') for o in selected)}","", "🏆 Моделі за кількістю:"])
+        def ranking(items, formatter):
+            pairs = sorted(items.items(),key=lambda pair:(-pair[1],str(pair[0])))[:5]
+            return [f"• {label(names.get(k,k))}: {formatter(v)}" for k,v in pairs] or ["Немає даних."]
+        lines.extend(ranking(counts,lambda n:f"{n} зам."))
+        lines.extend(["","💰 Моделі за оборотом:"])
+        lines.extend(ranking(revenue,lambda n:money(n)+" грн"))
+        lines.extend(["",f"Маржа за внесеними записами ({covered}/{len(completed)} зам.):"])
+        lines.extend(ranking(gross,lambda n:money(n)+" грн"))
+        lines.extend(["","📏 Розміри:"])
+        lines.extend([f"• {label(k)}: {v} зам." for k,v in sizes.most_common(5)] or ["Немає даних."])
+        lines.extend(["","❤️ Поточне обране:"])
+        lines.extend(ranking(fav_counts,lambda n:f"{n} корист."))
+        lines.extend(["","👀 Збережені останні перегляди:"])
+        lines.extend(ranking(view_counts,lambda n:f"{n} корист."))
+        lines.extend(["","Обране — поточний стан; перегляди — збережені останні записи, не кількість усіх переглядів. Маржа часткова, до загальних витрат. Бренд не збережено у замовленні; рейтинг брендів поки недоступний."])
+    lines.append("Тестові записи можуть враховуватись.")
+    return "\n".join(lines)
+
+
+def customer_product_keyboard(section, period):
+    kb = InlineKeyboardBuilder()
+    for key,title in PERIODS.items():
+        kb.button(text=("✓ " if key==period else "")+title,callback_data=f"ap:insights:{section}:{key}")
+    other = "products" if section=="customers" else "customers"
+    kb.button(text="👟 Товари" if other=="products" else "👥 Клієнти",callback_data=f"ap:insights:{other}:{period}")
+    kb.button(text="⬅️ Адмін-панель",callback_data="ap:home")
+    kb.adjust(2,2,1,1,1)
+    return kb.as_markup()
+
+
+@router.callback_query(F.data.startswith("ap:insights:"))
+async def customer_product_screen(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    await safe_answer(callback)
+    parts = callback.data.split(":")
+    if len(parts)!=4 or parts[2] not in ("customers","products") or parts[3] not in PERIODS:
+        return
+    section,period = parts[2:4]
+    keyboard = customer_product_keyboard(section,period)
+    try:
+        report = await customer_product_report(section,period)
+        await safe_edit(callback.message,report,keyboard)
+    except Exception:
+        logging.exception("Customer/product analytics failed")
+        await callback.message.answer("⚠️ Не вдалося завантажити аналітику.",reply_markup=keyboard)
