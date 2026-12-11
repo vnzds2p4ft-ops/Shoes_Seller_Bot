@@ -85,7 +85,7 @@ async function load(){
       resultChart(d.days);
       const b=block('Категорії витрат');for(const r of d.expense_groups)b.append(node('p','',r[0]+' · '+cash(r[1])));if(!d.expense_groups.length)b.append(node('p','muted','Витрати не внесені'));
       note('Результат лише за внесеними даними. Фактичні суми редагуються в CRM → Фінанси.');
-    }else{report(d.text,{customers:'Покупці',products:'Моделі та розміри',marketing:'Ефективність маркетингу'}[tab]);}
+    }else{report(d.text,{'customer-insights':'Покупці',products:'Моделі та розміри',marketing:'Ефективність маркетингу'}[tab]);}
     note('Періоди замовлень — за датою створення.');markUpdated();msg('');
   }catch(e){if(e.name==='AbortError'||current!==seq)return;msg(e.message);if(e.status===401||e.status===403){el('content').hidden=true;el('nav').hidden=true;el('login').hidden=!!init;el('sign-out').hidden=true;}}
 }
@@ -292,8 +292,8 @@ def setup_admin_app(app, token, base_url, bot, get_brand):
                     return response(data)
                 if period == "custom":
                     return response({"error":"invalid_period"},400)
-                if section in ("customers","products"):
-                    return response({"text":unescape(await customer_product_report(section,period))})
+                if section in ("customers","customer-insights","products"):
+                    return response({"text":unescape(await customer_product_report("customers" if section=="customer-insights" else section,period))})
                 if section=="marketing":
                     return response({"text":unescape(await marketing_insights_report(period))})
                 return response({"error":"invalid_section"},400)
