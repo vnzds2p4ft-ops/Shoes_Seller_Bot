@@ -4,7 +4,7 @@ import logging
 
 from aiogram import Router, F
 from aiogram.filters import Command
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, WebAppInfo
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -85,6 +85,10 @@ def admin_menu():
             text=title,
             callback_data=action
         )
+
+    admin_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+    if admin_url.startswith("https://"):
+        kb.button(text="📈 Admin Mini App", web_app=WebAppInfo(url=admin_url+"/admin-app"))
 
     kb.button(
         text="🏠 Головне меню",
