@@ -4,7 +4,7 @@ import logging
 
 from aiogram import Router, F
 from aiogram.filters import Command
-from aiogram.types import Message, CallbackQuery, WebAppInfo
+from aiogram.types import Message, CallbackQuery, WebAppInfo, CopyTextButton
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -709,7 +709,11 @@ async def send_web_login(message, uid):
     try:
         code=await issue(uid)
         url=os.getenv("RENDER_EXTERNAL_URL","").rstrip("/")+"/admin-app"
-        await message.answer("🌐 Вхід на сайт SHOESSELLER\n\nВідкрий "+url+" у Safari або Chrome та встав одноразовий код:\n\n"+code+"\n\nКод діє 5 хвилин, використовується один раз. Нікому його не передавай.",parse_mode=None,protect_content=True)
+        kb=InlineKeyboardBuilder()
+        kb.button(text="📋 Скопіювати код",copy_text=CopyTextButton(text=code))
+        kb.button(text="🌐 Відкрити адмін-панель",url=url)
+        kb.adjust(1)
+        await message.answer("🌐 Вхід на сайт SHOESSELLER\n\nНатисни «Скопіювати код», відкрий сайт у Safari або Chrome та встав код:\n\n"+code+"\n\nКод діє 5 хвилин, використовується один раз. Нікому його не передавай.",parse_mode=None,reply_markup=kb.as_markup(),protect_content=False)
     except Exception:
         logging.exception("Web login issue failed")
         await message.answer("⚠️ Не вдалося створити код входу.")
