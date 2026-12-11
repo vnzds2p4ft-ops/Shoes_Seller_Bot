@@ -11,10 +11,12 @@ from mini_app_auth import validate_init_data
 from admin_reports import admins, snapshot, workbook, preferences, set_preference, CADENCES
 from admin_stats import PERIODS, get_period, KYIV
 from admin_panel import customer_product_report, marketing_insights_report
+import admin_web_auth as browser_auth
+from types import SimpleNamespace
 
-HTML = """<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SHOESSELLER ADMIN</title><link rel="stylesheet" href="/admin-app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/admin-app.js"></script></head><body><main><header><div class="mark">S<span>.</span></div><div><small>SHOESSELLER</small><h1>Business <span>Analytics</span></h1></div><button id="refresh" aria-label="Оновити">↻</button></header><div id="notice" role="status">Перевіряємо доступ…</div><section id="content" hidden><div class="toolbar"><label for="period">Період</label><select id="period"><option value="today">Сьогодні</option><option value="yesterday">Вчора</option><option value="week">7 днів</option><option value="month">30 днів</option><option value="year">365 днів</option><option value="all" selected>За весь час</option><option value="custom">Свій період</option></select></div><div id="custom" class="block" hidden><div class="toolbar"><label for="from">Від</label><input id="from" type="date"></div><div class="toolbar"><label for="to">До</label><input id="to" type="date"></div><button id="apply" class="full primary">Застосувати</button><p class="muted">До 366 днів включно.</p></div><div id="panel"></div></section><footer>Внутрішня аналітика · UAH · Europe/Kyiv</footer></main><nav id="nav" hidden aria-label="Розділи"><button data-tab="home" class="active">⌂<span>Огляд</span></button><button data-tab="finance">₴<span>Фінанси</span></button><button data-tab="customers">◎<span>Клієнти</span></button><button data-tab="products">◇<span>Товари</span></button><button data-tab="marketing">↗<span>Реклама</span></button><button data-tab="reports">▤<span>Звіти</span></button></nav></body></html>"""
+HTML = """<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SHOESSELLER ADMIN</title><link rel="stylesheet" href="/admin-app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/admin-app.js"></script></head><body><main><header><div class="mark">S<span>.</span></div><div><small>SHOESSELLER</small><h1>Business <span>Analytics</span></h1></div><button id="refresh" aria-label="Оновити">↻</button></header><div id="notice" role="status">Перевіряємо доступ…</div><section id="login" class="block" hidden><h2>Вхід до SHOESSELLER Business</h2><p class="muted">У приватному чаті з ботом введи /admin login. Встав одноразовий код нижче. Термін дії — 5 хвилин.</p><label for="code">Одноразовий код</label><input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="43"><button id="sign-in" class="full primary">Увійти</button></section><section id="content" hidden><button id="sign-out" class="full" hidden>Вийти з веб-сесії</button><div class="toolbar"><label for="period">Період</label><select id="period"><option value="today">Сьогодні</option><option value="yesterday">Вчора</option><option value="week">7 днів</option><option value="month">30 днів</option><option value="year">365 днів</option><option value="all" selected>За весь час</option><option value="custom">Свій період</option></select></div><div id="custom" class="block" hidden><div class="toolbar"><label for="from">Від</label><input id="from" type="date"></div><div class="toolbar"><label for="to">До</label><input id="to" type="date"></div><button id="apply" class="full primary">Застосувати</button><p class="muted">До 366 днів включно.</p></div><div id="panel"></div></section><footer>Внутрішня аналітика · UAH · Europe/Kyiv</footer></main><nav id="nav" hidden aria-label="Розділи"><button data-tab="home" class="active">⌂<span>Огляд</span></button><button data-tab="finance">₴<span>Фінанси</span></button><button data-tab="customers">◎<span>Клієнти</span></button><button data-tab="products">◇<span>Товари</span></button><button data-tab="marketing">↗<span>Реклама</span></button><button data-tab="reports">▤<span>Звіти</span></button></nav></body></html>"""
 
-CSS = """*{box-sizing:border-box} [hidden]{display:none!important} :root{color-scheme:dark;--red:#ff394e;--muted:#a4a4ad;--border:#303037;--panel:#19191e} body{margin:0;background:#101013;color:#f7f7f9;font:14px system-ui,-apple-system,sans-serif} main{max-width:850px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(100px + env(safe-area-inset-bottom))} header{display:flex;align-items:center;gap:12px;margin:0 0 20px} .mark{display:grid;place-items:center;background:#24242b;border:1px solid #36363e;width:50px;height:50px;border-radius:15px;font-weight:900;font-size:25px;font-style:italic;position:relative}.mark span{position:absolute;right:8px;bottom:5px;color:var(--red)} small{letter-spacing:2px;font-size:10px;color:var(--muted);font-weight:700} h1{font-size:19px;margin:3px 0 0} h1 span{color:var(--red)} button,select,input[type=date]{font:inherit;color:inherit;background:#25252c;border:1px solid var(--border);border-radius:12px;padding:10px;cursor:pointer} button:disabled{opacity:.45;cursor:default} button:focus-visible,select:focus-visible{outline:2px solid var(--red)} #refresh{margin-left:auto;font-size:22px;width:43px} #notice{padding:12px;border:1px solid var(--border);border-radius:12px;margin:12px 0;color:var(--muted)} .toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card,.block{border:1px solid var(--border);background:var(--panel);border-radius:16px;padding:14px;min-width:0}.card small{letter-spacing:0;font-size:12px;font-weight:500}.value{font-size:clamp(17px,5vw,29px);font-weight:750;margin-top:8px;overflow-wrap:anywhere}.block{margin-top:12px}.block h2{font-size:15px;margin:0 0 12px}.muted,footer{color:var(--muted);font-size:12px;line-height:1.5} footer{margin-top:20px} .report{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:13px}.barrow{display:grid;grid-template-columns:70px 1fr 90px;align-items:center;gap:8px;margin:10px 0;font-size:11px}.track{background:#303037;border-radius:5px;height:9px;overflow:hidden}.fill{height:100%;background:var(--red);border-radius:5px}.amount{text-align:right;font-variant-numeric:tabular-nums}.full{width:100%;margin:6px 0}.primary{background:var(--red);border:0;color:#fff;font-weight:700}.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0}.switch input{accent-color:var(--red);width:22px;height:22px} nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(6,1fr);background:#19191f;border-top:1px solid var(--border);padding:6px 3px calc(8px + env(safe-area-inset-bottom));z-index:10} nav button{background:none;border:none;border-radius:10px;font-size:21px;padding:5px 0;color:var(--muted)}nav button span{font-size:10px;display:block;margin-top:3px}nav button.active{color:var(--red);background:#2a2026} @media(min-width:700px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}nav{max-width:850px;margin:auto;border-radius:14px 14px 0 0}}"""
+CSS = """*{box-sizing:border-box} [hidden]{display:none!important} :root{color-scheme:dark;--red:#ff394e;--muted:#a4a4ad;--border:#303037;--panel:#19191e} body{margin:0;background:#101013;color:#f7f7f9;font:14px system-ui,-apple-system,sans-serif} main{max-width:850px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(100px + env(safe-area-inset-bottom))} header{display:flex;align-items:center;gap:12px;margin:0 0 20px} .mark{display:grid;place-items:center;background:#24242b;border:1px solid #36363e;width:50px;height:50px;border-radius:15px;font-weight:900;font-size:25px;font-style:italic;position:relative}.mark span{position:absolute;right:8px;bottom:5px;color:var(--red)} small{letter-spacing:2px;font-size:10px;color:var(--muted);font-weight:700} h1{font-size:19px;margin:3px 0 0} h1 span{color:var(--red)} button,select,input[type=date],input[type=password]{font:inherit;color:inherit;background:#25252c;border:1px solid var(--border);border-radius:12px;padding:10px;cursor:pointer} button:disabled{opacity:.45;cursor:default} button:focus-visible,select:focus-visible{outline:2px solid var(--red)} #refresh{margin-left:auto;font-size:22px;width:43px} #notice{padding:12px;border:1px solid var(--border);border-radius:12px;margin:12px 0;color:var(--muted)} #code{display:block;width:100%;margin:10px 0} .toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card,.block{border:1px solid var(--border);background:var(--panel);border-radius:16px;padding:14px;min-width:0}.card small{letter-spacing:0;font-size:12px;font-weight:500}.value{font-size:clamp(17px,5vw,29px);font-weight:750;margin-top:8px;overflow-wrap:anywhere}.block{margin-top:12px}.block h2{font-size:15px;margin:0 0 12px}.muted,footer{color:var(--muted);font-size:12px;line-height:1.5} footer{margin-top:20px} .report{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:13px}.barrow{display:grid;grid-template-columns:70px 1fr 90px;align-items:center;gap:8px;margin:10px 0;font-size:11px}.track{background:#303037;border-radius:5px;height:9px;overflow:hidden}.fill{height:100%;background:var(--red);border-radius:5px}.amount{text-align:right;font-variant-numeric:tabular-nums}.full{width:100%;margin:6px 0}.primary{background:var(--red);border:0;color:#fff;font-weight:700}.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0}.switch input{accent-color:var(--red);width:22px;height:22px} nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(6,1fr);background:#19191f;border-top:1px solid var(--border);padding:6px 3px calc(8px + env(safe-area-inset-bottom));z-index:10} nav button{background:none;border:none;border-radius:10px;font-size:21px;padding:5px 0;color:var(--muted)}nav button span{font-size:10px;display:block;margin-top:3px}nav button.active{color:var(--red);background:#2a2026} @media(min-width:700px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}nav{max-width:850px;margin:auto;border-radius:14px 14px 0 0}}"""
 
 JS = """'use strict';
 const tg=window.Telegram?.WebApp;
@@ -28,9 +30,9 @@ const cash=v=>nf.format(Number(v))+' ₴';
 function node(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function msg(text){notice.hidden=!text;notice.textContent=text||'';}
 async function request(path,opts={}){
-  const headers={'Authorization':'tma '+init,...opts.headers};
-  const response=await fetch('/admin-api/'+path,{...opts,headers,cache:'no-store',credentials:'omit'});
-  if(!response.ok){const error=new Error(response.status===401?'Відкрий застосунок заново через Telegram.':response.status===403?'Доступ лише адміністраторам.':'Дані тимчасово недоступні.');error.status=response.status;throw error;}
+  const headers={...(init?{'Authorization':'tma '+init}:{}),...opts.headers};
+  const response=await fetch('/admin-api/'+path,{...opts,headers,cache:'no-store',credentials:init?'omit':'same-origin'});
+  if(!response.ok){const error=new Error(response.status===401?(init?'Відкрий застосунок заново через Telegram.':'Увійди за одноразовим кодом.'):response.status===403?'Доступ лише адміністраторам.':'Дані тимчасово недоступні.');error.status=response.status;throw error;}
   return response;
 }
 function grid(items){const g=node('div','grid');for(const [name,value] of items){const c=node('div','card');c.append(node('small','',name),node('div','value',String(value)));g.append(c);}panel.append(g);}
@@ -70,12 +72,13 @@ async function load(){
       note('Результат лише за внесеними даними. Фактичні суми редагуються в CRM → Фінанси.');
     }else{report(d.text,{customers:'Покупці',products:'Моделі та розміри',marketing:'Ефективність маркетингу'}[tab]);}
     note('Тестові записи можуть враховуватись. Періоди замовлень — за датою створення.');msg('');
-  }catch(e){if(e.name==='AbortError'||current!==seq)return;msg(e.message);if(e.status===401||e.status===403){el('content').hidden=true;el('nav').hidden=true;}}
+  }catch(e){if(e.name==='AbortError'||current!==seq)return;msg(e.message);if(e.status===401||e.status===403){el('content').hidden=true;el('nav').hidden=true;el('login').hidden=!!init;}}
 }
 async function start(){
-  if(!init){msg('Відкрий Admin Mini App через /admin у Telegram.');return;}
-  try{tg.ready();tg.expand();await request('access');el('content').hidden=false;el('nav').hidden=false;await load();}catch(e){msg(e.message);}
+  try{if(init){tg.ready();tg.expand();}await request('access');el('login').hidden=true;el('sign-out').hidden=!!init;el('content').hidden=false;el('nav').hidden=false;await load();}catch(e){msg(e.message);el('login').hidden=!!init;}
 }
+el('sign-in').addEventListener('click',async()=>{const b=el('sign-in'),input=el('code'),code=input.value.trim();if(!/^[A-Za-z0-9_-]{43}$/.test(code)){msg('Встав повний одноразовий код.');return;}b.disabled=true;try{await request('login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});input.value='';await start();}catch(e){msg(e.status===401?'Код недійсний, використаний або прострочений. Отримай новий через /admin login.':e.message);}finally{b.disabled=false;}});
+el('sign-out').addEventListener('click',async()=>{try{await request('logout',{method:'POST'});++seq;controller?.abort();panel.replaceChildren();el('content').hidden=true;el('nav').hidden=true;el('login').hidden=false;msg('Сесію завершено.');}catch(e){msg(e.message);}});
 el('refresh').addEventListener('click',()=>{if(el('content').hidden)start();else load();});
 period.addEventListener('change',()=>{syncPeriod();if(period.value!=='custom')load();else msg('Вибери дати та натисни «Застосувати».');});
 el('apply').addEventListener('click',load);
@@ -106,16 +109,47 @@ def setup_admin_app(app, token, base_url):
     async def api_handler(request):
         if request.headers.get("Origin") not in (None,origin):
             return response({"error":"origin_denied"},403)
-        raw=request.headers.get("Authorization","")
-        if not raw.startswith("tma "):
-            return response({"error":"invalid_telegram_data"},401)
-        try:
-            user=validate_init_data(raw[4:],token)
-        except (ValueError,TypeError,UnicodeError,OverflowError):
-            return response({"error":"invalid_telegram_data"},401)
-        if user.id not in admins():
-            return response({"error":"admin_required"},403)
         action=request.match_info["action"]
+        if request.method=="POST" and request.headers.get("Origin")!=origin:
+            return response({"error":"origin_denied"},403)
+        raw=request.headers.get("Authorization","")
+        cookie=request.cookies.get(browser_auth.COOKIE,"")
+        try:
+            if action=="login" and request.method=="POST":
+                if request.content_type!="application/json" or request.content_length is None or request.content_length>1024:
+                    return response({"error":"invalid_request"},400)
+                body=await request.json()
+                if not isinstance(body,dict):
+                    return response({"error":"invalid_request"},400)
+                session=await browser_auth.exchange(body.get("code"))
+                if not session:
+                    return response({"error":"invalid_code"},401)
+                await browser_auth.revoke(cookie)
+                result=response({"ok":True})
+                result.set_cookie(browser_auth.COOKIE,session,max_age=browser_auth.SESSION_SECONDS,secure=True,httponly=True,samesite="Strict",path="/admin-api/")
+                return result
+            if action=="logout" and request.method=="POST":
+                await browser_auth.revoke(cookie)
+                result=response({"ok":True})
+                result.del_cookie(browser_auth.COOKIE,path="/admin-api/")
+                return result
+            if raw:
+                if not raw.startswith("tma "):
+                    return response({"error":"invalid_telegram_data"},401)
+                try:
+                    user=validate_init_data(raw[4:],token)
+                except (ValueError,TypeError,UnicodeError,OverflowError):
+                    return response({"error":"invalid_telegram_data"},401)
+            else:
+                uid=await browser_auth.identity(cookie)
+                if uid is None:
+                    return response({"error":"login_required"},401)
+                user=SimpleNamespace(id=uid)
+            if user.id not in admins():
+                return response({"error":"admin_required"},403)
+        except Exception:
+            logging.warning("Admin web authentication failed")
+            return response({"error":"temporarily_unavailable"},503)
         period=request.query.get("period","all")
         if period not in PERIODS and period != "custom":
             return response({"error":"invalid_period"},400)
