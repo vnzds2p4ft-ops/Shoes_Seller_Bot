@@ -14,9 +14,10 @@ from admin_panel import customer_product_report, marketing_insights_report
 import admin_web_auth as browser_auth
 import admin_web_orders as web_orders
 import admin_web_delivery as web_delivery
+import admin_web_catalog as web_catalog
 from types import SimpleNamespace
 
-HTML = """<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SHOESSELLER ADMIN</title><link rel="stylesheet" href="/admin-app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/admin-app.js"></script></head><body><main><header><div class="mark">S<span>.</span></div><div><small>SHOESSELLER</small><h1>Business <span>Analytics</span></h1></div><div class="header-actions"><button id="refresh" aria-label="Оновити" title="Оновити">↻</button><button id="sign-out" aria-label="Вийти з веб-сесії" title="Вийти з веб-сесії" hidden>↪</button></div></header><div id="notice" role="status">Перевіряємо доступ…</div><section id="login" class="block" hidden><h2>Вхід до SHOESSELLER Business</h2><p class="muted">У приватному чаті з ботом введи /admin login. Встав одноразовий код нижче. Термін дії — 5 хвилин.</p><label for="code">Одноразовий код</label><input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="43"><button id="sign-in" class="full primary">Увійти</button></section><section id="content" hidden><div class="page-head"><div><div class="eyebrow">РОБОЧИЙ ПРОСТІР</div><h2 id="section-title">Огляд магазину</h2><p class="muted">SHOESSELLER Business 2.2</p></div><span id="updated" class="muted"></span></div><div class="toolbar period-toolbar"><label for="period">Період</label><select id="period"><option value="today" selected>Сьогодні</option><option value="yesterday">Вчора</option><option value="week">7 днів</option><option value="month">30 днів</option><option value="year">365 днів</option><option value="all">За весь час</option><option value="custom">Свій період</option></select></div><div id="custom" class="block" hidden><div class="toolbar"><label for="from">Від</label><input id="from" type="date"></div><div class="toolbar"><label for="to">До</label><input id="to" type="date"></div><button id="apply" class="full primary">Застосувати</button><p class="muted">До 366 днів включно.</p></div><div id="panel"></div></section><footer>Внутрішня аналітика · UAH · Europe/Kyiv</footer></main><nav id="nav" hidden aria-label="Розділи"><div class="side-brand">SHOESSELLER <small>BUSINESS 2.2</small></div><button data-tab="home" class="active">⌂<span>Огляд</span></button><button data-tab="orders">▣<span>Замовлення</span></button><button data-tab="finance">₴<span>Фінанси</span></button><button data-tab="customers">◎<span>Клієнти</span></button><button id="more-nav" aria-expanded="false" aria-controls="more-panel">⋯<span>Ще</span></button><div id="more-panel" class="more-panel"><button data-tab="products">◇<span>Товари</span></button><button data-tab="marketing">↗<span>Маркетинг</span></button><button data-tab="reports">▤<span>Звіти</span></button></div></nav></body></html>"""
+HTML = """<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SHOESSELLER ADMIN</title><link rel="stylesheet" href="/admin-app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/admin-app.js"></script></head><body><main><header><div class="mark">S<span>.</span></div><div><small>SHOESSELLER</small><h1>Business <span>Analytics</span></h1></div><div class="header-actions"><button id="refresh" aria-label="Оновити" title="Оновити">↻</button><button id="sign-out" aria-label="Вийти з веб-сесії" title="Вийти з веб-сесії" hidden>↪</button></div></header><div id="notice" role="status">Перевіряємо доступ…</div><section id="login" class="block" hidden><h2>Вхід до SHOESSELLER Business</h2><p class="muted">У приватному чаті з ботом введи /admin login. Встав одноразовий код нижче. Термін дії — 5 хвилин.</p><label for="code">Одноразовий код</label><input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="43"><button id="sign-in" class="full primary">Увійти</button></section><section id="content" hidden><div class="page-head"><div><div class="eyebrow">РОБОЧИЙ ПРОСТІР</div><h2 id="section-title">Огляд магазину</h2><p class="muted">SHOESSELLER Business 2.3</p></div><span id="updated" class="muted"></span></div><div class="toolbar period-toolbar"><label for="period">Період</label><select id="period"><option value="today" selected>Сьогодні</option><option value="yesterday">Вчора</option><option value="week">7 днів</option><option value="month">30 днів</option><option value="year">365 днів</option><option value="all">За весь час</option><option value="custom">Свій період</option></select></div><div id="custom" class="block" hidden><div class="toolbar"><label for="from">Від</label><input id="from" type="date"></div><div class="toolbar"><label for="to">До</label><input id="to" type="date"></div><button id="apply" class="full primary">Застосувати</button><p class="muted">До 366 днів включно.</p></div><div id="panel"></div></section><footer>Внутрішня аналітика · UAH · Europe/Kyiv</footer></main><nav id="nav" hidden aria-label="Розділи"><div class="side-brand">SHOESSELLER <small>BUSINESS 2.3</small></div><button data-tab="home" class="active">⌂<span>Огляд</span></button><button data-tab="orders">▣<span>Замовлення</span></button><button data-tab="finance">₴<span>Фінанси</span></button><button data-tab="customers">◎<span>Клієнти</span></button><button id="more-nav" aria-expanded="false" aria-controls="more-panel">⋯<span>Ще</span></button><div id="more-panel" class="more-panel"><button data-tab="catalog">◇<span>Каталог</span></button><button data-tab="products">▥<span>Аналітика товарів</span></button><button data-tab="marketing">↗<span>Маркетинг</span></button><button data-tab="reports">▤<span>Звіти</span></button></div></nav></body></html>"""
 
 CSS = """*{box-sizing:border-box} [hidden]{display:none!important} :root{color-scheme:dark;--red:#ff394e;--muted:#a4a4ad;--border:#303037;--panel:#19191e} body{margin:0;background:#101013;color:#f7f7f9;font:14px system-ui,-apple-system,sans-serif} main{max-width:850px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(100px + env(safe-area-inset-bottom))} header{display:flex;align-items:center;gap:12px;margin:0 0 20px} .mark{display:grid;place-items:center;background:#24242b;border:1px solid #36363e;width:50px;height:50px;border-radius:15px;font-weight:900;font-size:25px;font-style:italic;position:relative}.mark span{position:absolute;right:8px;bottom:5px;color:var(--red)} small{letter-spacing:2px;font-size:10px;color:var(--muted);font-weight:700} h1{font-size:19px;margin:3px 0 0} h1 span{color:var(--red)} button,select,input[type=date],input[type=password]{font:inherit;color:inherit;background:#25252c;border:1px solid var(--border);border-radius:12px;padding:10px;cursor:pointer} button:disabled{opacity:.45;cursor:default} button:focus-visible,select:focus-visible{outline:2px solid var(--red)} #refresh{margin-left:auto;font-size:22px;width:43px} #notice{padding:12px;border:1px solid var(--border);border-radius:12px;margin:12px 0;color:var(--muted)} #code{display:block;width:100%;margin:10px 0} .toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card,.block{border:1px solid var(--border);background:var(--panel);border-radius:16px;padding:14px;min-width:0}.card small{letter-spacing:0;font-size:12px;font-weight:500}.value{font-size:clamp(17px,5vw,29px);font-weight:750;margin-top:8px;overflow-wrap:anywhere}.block{margin-top:12px}.block h2{font-size:15px;margin:0 0 12px}.muted,footer{color:var(--muted);font-size:12px;line-height:1.5} footer{margin-top:20px} .report{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:13px}.barrow{display:grid;grid-template-columns:70px 1fr 90px;align-items:center;gap:8px;margin:10px 0;font-size:11px}.track{background:#303037;border-radius:5px;height:9px;overflow:hidden}.fill{height:100%;background:var(--red);border-radius:5px}.amount{text-align:right;font-variant-numeric:tabular-nums}.full{width:100%;margin:6px 0}.primary{background:var(--red);border:0;color:#fff;font-weight:700}.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0}.switch input{accent-color:var(--red);width:22px;height:22px} nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(6,1fr);background:#19191f;border-top:1px solid var(--border);padding:6px 3px calc(8px + env(safe-area-inset-bottom));z-index:10} nav button{background:none;border:none;border-radius:10px;font-size:21px;padding:5px 0;color:var(--muted)}nav button span{font-size:10px;display:block;margin-top:3px}nav button.active{color:var(--red);background:#2a2026} @media(min-width:700px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}nav{max-width:850px;margin:auto;border-radius:14px 14px 0 0}}
 /* Business 2.1 */
@@ -33,7 +34,7 @@ const tg=window.Telegram?.WebApp;
 const init=tg?.initData||'';
 const el=id=>document.getElementById(id);
 const panel=el('panel'),notice=el('notice'),period=el('period');
-const tabs=['home','orders','finance','customers','products','marketing','reports'];
+const tabs=['home','orders','finance','customers','catalog','products','marketing','reports'];
 let tab='home',seq=0,controller=null;
 const nf=new Intl.NumberFormat('uk-UA',{maximumFractionDigits:2});
 const cash=v=>nf.format(Number(v))+' ₴';
@@ -49,7 +50,7 @@ function grid(items){const g=node('div','grid');for(const [name,value,detail,fea
 function block(title){const b=node('section','block');b.append(node('h2','',title));panel.append(b);return b;}
 function note(text){panel.append(node('p','muted',text));}
 function queryPeriod(){const q=new URLSearchParams({period:period.value});if(period.value==='custom'){const from=el('from').value,to=el('to').value;if(!from||!to||from>to)throw new Error('Вибери коректний період.');q.set('from',from);q.set('to',to);}return q.toString();}
-function syncPeriod(){document.querySelector('.period-toolbar').hidden=tab==='orders';const allowed=['home','finance','reports'].includes(tab);period.querySelector('[value=custom]').disabled=!allowed;if(!allowed&&period.value==='custom')period.value='month';el('custom').hidden=period.value!=='custom';}
+function syncPeriod(){document.querySelector('.period-toolbar').hidden=['orders','catalog'].includes(tab);const allowed=['home','finance','reports'].includes(tab);period.querySelector('[value=custom]').disabled=!allowed;if(!allowed&&period.value==='custom')period.value='month';el('custom').hidden=period.value!=='custom';}
 function resultChart(rows){const b=block('Внесений фінансовий результат · останні 14 дат');if(!rows.length){b.append(node('p','muted','Немає даних'));return;}const recent=rows.slice(-14),max=Math.max(1,...recent.map(r=>Math.abs(Number(r[5]))));for(const r of recent){const row=node('div','barrow'),track=node('div','track'),fill=node('div','fill'),v=Number(r[5]);fill.style.width=(Math.abs(v)/max*100)+'%';fill.style.background=v<0?'#ff394e':'#39b881';track.append(fill);row.append(node('span','',shortDay(r[0])),track,node('span','amount',cash(v)));b.append(row);b.append(node('div','muted','Закрито фінансово: '+r[6]+'/'+r[7]));}b.append(node('p','muted','Показує лише внесені фінансові записи та витрати; неповні дані не є чистим прибутком.'));}
 function shortDay(s){return s.slice(8,10)+'.'+s.slice(5,7);}
 function chart(rows){const b=block('Динаміка обороту');const recent=rows.slice(-7);if(!recent.length){const empty=node('div','empty-chart');empty.append(node('strong','','Поки немає продажів'),node('span','','Графік з’явиться після перших замовлень.'));b.append(empty);return;}const max=Math.max(1,...recent.map(r=>Math.max(0,Number(r[3]))));const g=node('div','graph');for(const r of recent){const col=node('div','graph-item'),v=Math.max(0,Number(r[3])),bar=node('div','graph-bar');bar.style.height=Math.max(2,v/max*105)+'px';col.title=shortDay(r[0])+': '+cash(v);col.append(node('div','graph-value',nf.format(v)),bar,node('div','graph-date',shortDay(r[0])));g.append(col);}b.append(g);b.append(node('p','muted','Останні 7 дат з даними · за датою створення замовлення'));}
@@ -58,9 +59,10 @@ function report(text,title){block(title).append(node('div','report',text));}
 async function load(){
   const current=++seq;controller?.abort();controller=new AbortController();
   const signal=controller.signal;panel.replaceChildren();msg('Завантажуємо дані…');
-  syncPeriod();el('section-title').textContent=({home:'Огляд магазину',orders:'Замовлення',finance:'Фінансовий центр',customers:'Клієнти',products:'Товари',marketing:'Маркетинг',reports:'Звіти'})[tab];el('updated').textContent='';
+  syncPeriod();el('section-title').textContent=({home:'Огляд магазину',orders:'Замовлення',finance:'Фінансовий центр',customers:'Клієнти',catalog:'Каталог та вітрина',products:'Аналітика товарів',marketing:'Маркетинг',reports:'Звіти'})[tab];el('updated').textContent='';
   try{
     if(tab==='orders'){await renderOrders(signal,current);return;}
+    if(tab==='catalog'){await renderCatalog(signal,current);return;}
     if(tab==='reports'){
       const d=await(await request('preferences',{signal})).json();if(current!==seq)return;
       const b=block('Автоматичні звіти');
@@ -94,17 +96,17 @@ period.addEventListener('change',()=>{syncPeriod();if(period.value!=='custom')lo
 el('apply').addEventListener('click',load);
 function markUpdated(){el('updated').textContent='Оновлено '+new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit'}).format(new Date());}
 function closeMore(){el('more-panel').classList.remove('open');el('more-nav').setAttribute('aria-expanded','false');}
-function activateTab(key){if(!tabs.includes(key))return;if(key==='orders'&&tab!=='orders')orderSelected=null;tab=key;for(const x of el('nav').querySelectorAll('button[data-tab]')){const active=x.dataset.tab===key;x.classList.toggle('active',active);if(active)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');}el('more-nav').classList.toggle('active',['products','marketing','reports'].includes(key));closeMore();window.scrollTo(0,0);load();}
+function activateTab(key){if(!tabs.includes(key))return;if(key==='orders'&&tab!=='orders')orderSelected=null;tab=key;for(const x of el('nav').querySelectorAll('button[data-tab]')){const active=x.dataset.tab===key;x.classList.toggle('active',active);if(active)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');}el('more-nav').classList.toggle('active',['catalog','products','marketing','reports'].includes(key));closeMore();window.scrollTo(0,0);load();}
 el('nav').addEventListener('click',e=>{const b=e.target.closest('button[data-tab]');if(b)activateTab(b.dataset.tab);});
 el('more-nav').addEventListener('click',()=>{const open=el('more-panel').classList.toggle('open');el('more-nav').setAttribute('aria-expanded',String(open));});
 document.addEventListener('click',e=>{if(!el('nav').contains(e.target))closeMore();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMore();});
 """
-CSS += web_orders.ORDERS_CSS
-JS += web_orders.ORDERS_JS + web_delivery.DELIVERY_JS + "\nstart();\n"
+CSS += web_orders.ORDERS_CSS + web_catalog.CATALOG_CSS
+JS += web_orders.ORDERS_JS + web_delivery.DELIVERY_JS + web_catalog.CATALOG_JS + "\nstart();\n"
 
 
-def setup_admin_app(app, token, base_url, bot):
+def setup_admin_app(app, token, base_url, bot, get_brand):
     parsed = urlsplit(base_url)
     if parsed.scheme != "https" or not parsed.netloc:
         raise ValueError("Admin Mini App requires HTTPS")
@@ -113,7 +115,7 @@ def setup_admin_app(app, token, base_url, bot):
         "Cache-Control":"no-store",
         "X-Content-Type-Options":"nosniff",
         "Referrer-Policy":"no-referrer",
-        "Content-Security-Policy":"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org",
+        "Content-Security-Policy":"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org",
     }
     def response(data,status=200):
         return web.json_response(data,status=status,headers=headers,dumps=lambda obj:json.dumps(obj,default=lambda v:str(v) if isinstance(v,Decimal) else None,ensure_ascii=False))
@@ -167,6 +169,25 @@ def setup_admin_app(app, token, base_url, bot):
         except Exception:
             logging.warning("Admin web authentication failed")
             return response({"error":"temporarily_unavailable"},503)
+        if action in ("catalog","catalog-product","merchandising","merch-change"):
+            try:
+                if action=="catalog" and request.method=="GET":
+                    return response(await web_catalog.catalog(user.id,request.query,get_brand))
+                if action=="catalog-product" and request.method=="GET":
+                    data=await web_catalog.product(user.id,request.query,get_brand)
+                    return response(data) if data is not None else response({"error":"not_found"},404)
+                if action=="merchandising" and request.method=="GET":
+                    return response(await web_catalog.merchandising(user.id,request.query))
+                if action=="merch-change" and request.method=="POST":
+                    if request.content_type!="application/json" or request.content_length is None or request.content_length>4096:
+                        return response({"error":"invalid_request"},400)
+                    return response(await web_catalog.change(user.id,await request.json()))
+                return response({"error":"method_not_allowed"},405)
+            except ValueError:
+                return response({"error":"invalid_catalog_request"},400)
+            except Exception:
+                logging.warning("Admin catalog request failed: %s",action)
+                return response({"error":"temporarily_unavailable"},503)
         if action in ("delivery-history","delivery-action"):
             try:
                 if action=="delivery-history" and request.method=="GET":
