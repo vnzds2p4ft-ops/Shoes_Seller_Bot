@@ -89,6 +89,8 @@ def admin_menu():
     admin_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
     if admin_url.startswith("https://"):
         kb.button(text="📈 Admin Mini App", web_app=WebAppInfo(url=admin_url+"/admin-app"))
+        kb.button(text="🌐 Вхід на сайт", callback_data="ap:web_login")
+        kb.button(text="🔒 Завершити веб-сесії", callback_data="ap:web_logout_confirm")
 
     kb.button(
         text="🏠 Головне меню",
@@ -219,6 +221,9 @@ async def open_admin(message: Message):
         return
 
     args = (message.text or "").split(maxsplit=2)
+    if len(args) == 2 and args[1].lower() == "login":
+        await send_web_login(message, message.from_user.id)
+        return
     if len(args) > 1 and args[1].lower() in ("finance", "cost", "expense", "expenses", "voidexpense"):
         try:
             result = await finance_command(message, args[1].lower(), args[2] if len(args) > 2 else "")
@@ -695,3 +700,49 @@ async def admin_reports_callback(callback: CallbackQuery):
     except Exception:
         logging.exception("Smart Reports action failed")
         await callback.message.answer("⚠️ Не вдалося обробити звіт.")
+
+
+async def send_web_login(message, uid):
+    from admin_web_auth import issue
+    if message.chat.type != "private" or message.chat.id != uid or not is_admin(uid):
+        return
+    try:
+        code=await issue(uid)
+        url=os.getenv("RENDER_EXTERNAL_URL","").rstrip("/")+"/admin-app"
+        await message.answer("🌐 Вхід на сайт SHOESSELLER\n\nВідкрий "+url+" у Safari або Chrome та встав одноразовий код:\n\n"+code+"\n\nКод діє 5 хвилин, використовується один раз. Нікому його не передавай.",parse_mode=None,protect_content=True)
+    except Exception:
+        logging.exception("Web login issue failed")
+        await message.answer("⚠️ Не вдалося створити код входу.")
+
+
+@router.callback_query(F.data == "ap:web_login")
+async def web_login_button(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    await safe_answer(callback)
+    await send_web_login(callback.message,callback.from_user.id)
+
+
+@router.callback_query(F.data == "ap:web_logout_confirm")
+async def web_logout_confirm(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    await safe_answer(callback)
+    kb=InlineKeyboardBuilder()
+    kb.button(text="Так, завершити всі",callback_data="ap:web_logout_all")
+    kb.button(text="Скасувати",callback_data="ap:home")
+    await safe_edit(callback.message,"Завершити всі твої браузерні сесії та скасувати невикористані коди?",kb.as_markup())
+
+
+@router.callback_query(F.data == "ap:web_logout_all")
+async def web_logout_all(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    from admin_web_auth import revoke_all
+    await safe_answer(callback)
+    try:
+        await revoke_all(callback.from_user.id)
+        await safe_edit(callback.message,"✅ Браузерні сесії завершено.",admin_menu())
+    except Exception:
+        logging.exception("Web session revocation failed")
+        await callback.message.answer("⚠️ Не вдалося завершити сесії.")
