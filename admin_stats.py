@@ -31,6 +31,7 @@ PERIODS = {
     "yesterday": "Вчора",
     "week": "Останні 7 днів",
     "month": "Останні 30 днів",
+    "year": "Останні 365 днів",
     "all": "За весь час"
 }
 
@@ -56,6 +57,9 @@ def get_period(period):
 
     if period == "month":
         return today - timedelta(days=29), now
+
+    if period == "year":
+        return today - timedelta(days=364), now
 
     return None, None
 
