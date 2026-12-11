@@ -14,6 +14,8 @@ from admin_stats import (
     PERIODS
 )
 
+from admin_finance import command as finance_command, report as finance_report, HELP as FINANCE_HELP
+
 from admin_orders import router as admin_orders_router
 from admin_users import router as admin_users_router
 from admin_search import router as admin_search_router
@@ -59,6 +61,7 @@ def admin_menu():
 
     buttons = [
         ("📊 Статистика", "ap:stats"),
+        ("💰 Фінанси", "ap:finance:all"),
         ("🛍 Вітрина", "ss:home"),
         ("📣 Smart Marketing", "sm:home"),
         ("🆕 Нові замовлення", "ap:new"),
@@ -206,6 +209,17 @@ async def open_admin(message: Message):
         )
         return
 
+    args = (message.text or "").split(maxsplit=2)
+    if len(args) > 1 and args[1].lower() in ("finance", "cost", "expense", "expenses", "voidexpense"):
+        try:
+            result = await finance_command(message, args[1].lower(), args[2] if len(args) > 2 else "")
+            await message.answer(result, parse_mode=None)
+        except ValueError as error:
+            await message.answer(str(error), parse_mode=None)
+        except Exception:
+            logging.exception("Finance command failed")
+            await message.answer("⚠️ Не вдалося обробити фінансову команду. Перевір журнал перед повтором.")
+        return
     await message.answer(
         admin_text(),
         reply_markup=admin_menu()
@@ -293,3 +307,37 @@ async def admin_statistics(
         )
 
 
+
+
+def finance_keyboard(period):
+    kb = InlineKeyboardBuilder()
+    for key, title in PERIODS.items():
+        kb.button(text=("✓ " if key == period else "") + title, callback_data=f"ap:finance:{key}")
+    kb.button(text="📝 Як внести дані", callback_data="ap:financehelp")
+    kb.button(text="⬅️ Адмін-панель", callback_data="ap:home")
+    kb.adjust(2, 2, 1, 1, 1)
+    return kb.as_markup()
+
+
+@router.callback_query(F.data.startswith("ap:finance:"))
+async def finance_screen(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    await safe_answer(callback)
+    period = callback.data.split(":")[-1]
+    if period not in PERIODS:
+        period = "all"
+    try:
+        report = await finance_report(period)
+        await safe_edit(callback.message, report, finance_keyboard(period))
+    except Exception:
+        logging.exception("Finance report failed")
+        await callback.message.answer("⚠️ Фінансові дані тимчасово недоступні.", reply_markup=finance_keyboard(period))
+
+
+@router.callback_query(F.data == "ap:financehelp")
+async def finance_help(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    await safe_answer(callback)
+    await callback.message.answer(FINANCE_HELP, parse_mode=None, reply_markup=finance_keyboard("all"))
