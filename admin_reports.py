@@ -78,7 +78,7 @@ async def snapshot(start,end):
     linked_completed = [o for o in orders if o["id"] in linked and o["status"]=="completed" and o.get("np_return_status")=="none"]
     statuses=Counter(o["status"] for o in selected)
     models=defaultdict(lambda:[0,ZERO])
-    days=defaultdict(lambda:[0,0,ZERO,ZERO])
+    days=defaultdict(lambda:[0,0,ZERO,ZERO,ZERO,0,0])
     expense_groups=defaultdict(lambda:ZERO)
     for o in selected:
         day=parse_date(o["created_at"]).astimezone(KYIV).date().isoformat()
@@ -94,6 +94,14 @@ async def snapshot(start,end):
     for r in costs:
         expense_groups[r["category"]]+=dec(r["amount"])
         days[r["expense_date"]][3]+=dec(r["amount"])
+        days[r["expense_date"]][4]-=dec(r["amount"])
+    for o in closed:
+        day=parse_date(o["created_at"]).astimezone(KYIV).date().isoformat()
+        days[day][6]+=1
+        row=latest.get(o["id"])
+        if row and row["settled"]:
+            days[day][5]+=1
+            days[day][4]+=dec(row["received"])-dec(row["customer_refund"])-dec(row["purchase_cost"])+dec(row["supplier_recovery"])
     return {
         "orders":len(selected),"completed":len(completed),"cancelled":statuses["cancelled"],
         "active":sum(statuses[k] for k in ("new","accepted","shipped")),
@@ -154,7 +162,7 @@ def workbook(s,title):
     ]
     sheets=[
         ("Зведення",summary),
-        ("За днями",[["Дата","Замовлення","Виконані без повернення","Оборот, грн","Витрати, грн"],*s["days"]]),
+        ("За днями",[["Дата","Замовлення","Виконані без повернення","Оборот, грн","Витрати, грн","Внесений результат, грн","Фінансово закриті","Усього закритих"],*s["days"]]),
         ("Моделі",[["Модель","Виконані без повернення","Оборот, грн"],*s["models"]]),
         ("Витрати",[["Категорія","Сума, грн"],*s["expense_groups"]]),
         ("Маркетинг",[["Показник","Значення"],["Надіслано",s["sent"]],["Переходи",s["opened"]],["Пов'язані замовлення",s["linked"]],["Виконані без повернення",s["linked_completed"]],["Пов'язаний оборот, грн",s["linked_revenue"]],["Примітка","Когорта відправок; атрибуція не доводить приріст продажів."]])
@@ -182,7 +190,7 @@ def workbook(s,title):
                     else:
                         cells.append(f'<c r="{address}" t="inlineStr"><is><t xml:space="preserve">{escape(clean(val))}</t></is></c>')
                 data.append(f'<row r="{ri}">{"".join(cells)}</row>')
-            z.writestr(f"xl/worksheets/sheet{idx}.xml",head+f'<worksheet xmlns="{main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="45" customWidth="1"/><col min="2" max="5" width="25" customWidth="1"/></cols><sheetData>{"".join(data)}</sheetData></worksheet>')
+            z.writestr(f"xl/worksheets/sheet{idx}.xml",head+f'<worksheet xmlns="{main}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="45" customWidth="1"/><col min="2" max="8" width="25" customWidth="1"/></cols><sheetData>{"".join(data)}</sheetData></worksheet>')
     return buf.getvalue()
 
 
