@@ -102,6 +102,8 @@ def setup_checkout(app, prefix, token, bot=None):
     async def quote(req):
         user=req['customer']; uid=user.id; b=await req.json()
         if not isinstance(b,dict): raise ValueError('invalid_request')
+        from admin_web_settings import checkout_allowed
+        if not await checkout_allowed(): raise ValueError('checkout_paused')
         if not ADMIN_IDS: raise ValueError('checkout_unavailable')
         name=clean(b.get('customer_name'),100); phone=clean(b.get('phone'),30)
         phone=re.sub(r'[ ()-]','',phone)
@@ -145,6 +147,8 @@ def setup_checkout(app, prefix, token, bot=None):
         p=verify(b.get('quote_token'),uid)
         existing=await db('mini_app_checkout_groups',{'user_id':f'eq.{uid}','checkout_key':'eq.'+p['key'],'select':'order_ids','limit':'1'})
         if existing: return {'order_ids':[str(x) for x in existing[0]['order_ids']],'duplicate':True}
+        from admin_web_settings import checkout_allowed
+        if not await checkout_allowed(): raise ValueError('checkout_paused')
         if time.time()>p['expires']: raise ValueError('quote_expired')
         units=await resolve(await selected(uid)); items=p['items']
         actual=[(r['id'],r['updated_at'],r['product_key'],r['size'],price) for r,_,price in units]
