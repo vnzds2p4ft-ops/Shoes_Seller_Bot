@@ -12,7 +12,7 @@ from admin_web_delivery import allowed as delivery_allowed
 
 LIST_FIELDS = "id,status,product_name,article,size,customer_name,phone,price,final_price,created_at,payment_status,paid_amount,np_ttn,np_return_status"
 DETAIL_FIELDS = LIST_FIELDS.split(",") + ["username","city","warehouse","payment_method","np_status_text","np_return_ttn","np_return_status_text","original_price","personal_discount_amount","promo_discount_amount","bonus_used","cashback_amount","cashback_awarded"]
-CATEGORIES={"all":None,"new":"eq.new","active":"in.(accepted,shipped)","completed":"eq.completed","cancelled":"eq.cancelled","returns":None}
+CATEGORIES={"all":None,"new":"eq.new","active":"in.(new,accepted,shipped)","completed":"eq.completed","cancelled":"eq.cancelled","returns":None}
 SEARCH_FIELDS=("product_name","article","customer_name","phone","np_ttn")
 LIMIT=20
 
