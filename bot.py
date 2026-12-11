@@ -1562,7 +1562,7 @@ def main():
     app.router.add_get("/", health)
 
     from admin_mini_app import setup_admin_app
-    setup_admin_app(app, TOKEN, BASE_URL, bot)
+    setup_admin_app(app, TOKEN, BASE_URL, bot, get_brand)
 
     if os.getenv("MINI_APP_API_ENABLED", "0") == "1":
         from mini_app_api import setup_mini_app_api
