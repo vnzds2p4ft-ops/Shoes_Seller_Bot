@@ -66,6 +66,7 @@ def admin_menu():
         ("👟 Аналітика товарів", "ap:insights:products:all"),
         ("🛍 Вітрина", "ss:home"),
         ("📣 Smart Marketing", "sm:home"),
+        ("📊 Аналітика маркетингу", "ap:marketing:all"),
         ("🆕 Нові замовлення", "ap:new"),
         ("📦 Активні замовлення", "ap:active"),
         ("⚠️ Повернення", "rt:home"),
@@ -505,3 +506,150 @@ async def customer_product_screen(callback: CallbackQuery):
     except Exception:
         logging.exception("Customer/product analytics failed")
         await callback.message.answer("⚠️ Не вдалося завантажити аналітику.",reply_markup=keyboard)
+
+
+# Smart Analytics 1.3.4 — read-only private CRM analytics.
+async def marketing_insights_report(period):
+    import asyncio
+    from collections import Counter, defaultdict
+    from decimal import Decimal
+    from datetime import date, time
+    from html import escape
+    from admin_stats import fetch_rows, get_period, in_period, parse_date, order_amount, money
+    start,end = get_period(period)
+    zero = Decimal("0")
+    deliveries, opens, attribution, orders, manual, promos, referrals, journal, expenses, campaigns = await asyncio.gather(
+        fetch_rows("smart_marketing_deliveries","id,user_id,scenario_key,campaign_id,status,created_at,sent_at","id.asc"),
+        fetch_rows("smart_marketing_opens","delivery_id,opened_at","delivery_id.asc"),
+        fetch_rows("smart_marketing_order_attribution","order_id,delivery_id,attributed_at","order_id.asc"),
+        fetch_rows("orders","id,user_id,status,price,final_price,created_at,np_return_status,promo_id,promo_discount_amount","id.asc",precise=True),
+        fetch_rows("broadcast_recipients","broadcast_id,user_id,status,sent_at","broadcast_id.asc,user_id.asc"),
+        fetch_rows("promo_codes","id,code,audience","id.asc"),
+        fetch_rows("referrals","id,referred_id,status,order_id,created_at,rewarded_at","id.asc"),
+        fetch_rows("loyalty_visible_transactions","id,operation_type,amount,created_at","id.asc",precise=True),
+        fetch_rows("analytics_expenses","id,expense_date,category,amount,voided_at","id.asc",precise=True),
+        fetch_rows("smart_marketing_campaigns","id,title","id.asc"))
+    def within(value):
+        return bool(value) and in_period(value,start,end)
+    def dec(value):
+        return Decimal(str(value if value is not None else 0))
+    def eligible(o):
+        return o["status"]=="completed" and o.get("np_return_status")=="none"
+    def pct(n,d):
+        return f"{100*n/d:.1f}%" if d else "—"
+    def label(value):
+        return escape(" ".join(str(value or "—").split())[:48])
+    order_map = {o["id"]:o for o in orders}
+    selected = [o for o in orders if within(o.get("created_at"))]
+    completed = [o for o in selected if eligible(o)]
+    delivered = {d["id"]:d for d in deliveries if d["status"]=="sent" and within(d.get("sent_at"))}
+    opened = {r["delivery_id"] for r in opens if r["delivery_id"] in delivered and r.get("opened_at") and parse_date(r["opened_at"])>=parse_date(delivered[r["delivery_id"]]["sent_at"])}
+    # Sent cohort: later opens/attributions are included through report generation.
+    # Deduplicate by order and require the same recipient and chronological consistency.
+    attributed = {}
+    for row in attribution:
+        d = delivered.get(row["delivery_id"])
+        o = order_map.get(row["order_id"])
+        if d and o and row.get("attributed_at") and o.get("created_at") and o["user_id"]==d["user_id"] and parse_date(o["created_at"])>=parse_date(d["sent_at"]):
+            attributed.setdefault(o["id"],(d,o))
+    linked_completed = [(d,o) for d,o in attributed.values() if eligible(o)]
+    attributed_revenue = sum((order_amount(o) for d,o in linked_completed),zero)
+    campaign_names = {c["id"]:c["title"] for c in campaigns}
+    scenario_names = {"abandoned_cart":"Покинуті кошики","inactive_14":"Повернення 14 днів","inactive_30":"Повернення 30 днів","inactive_60":"Повернення 60 днів","bonus_reminder":"Нагадування про бонуси","personal_offer":"Персональні пропозиції","new_arrivals":"Новинки"}
+    def group(d):
+        if d.get("campaign_id") is not None:
+            return ("campaign",d["campaign_id"])
+        return ("scenario",d.get("scenario_key") or "unknown")
+    by_group = Counter(group(d) for d in delivered.values())
+    opens_group = Counter(group(delivered[i]) for i in opened)
+    completed_group = Counter(group(d) for d,o in linked_completed)
+    rev_group = defaultdict(lambda:zero)
+    for d,o in linked_completed:
+        rev_group[group(d)] += order_amount(o)
+    statuses = Counter(d["status"] for d in deliveries if within(d.get("created_at")))
+    manual_sent = [r for r in manual if r["status"]=="sent" and within(r.get("sent_at"))]
+    promo_map = {p["id"]:p for p in promos}
+    promo_orders = [o for o in completed if o.get("promo_id") is not None and dec(o.get("promo_discount_amount"))>0]
+    promo_discount = sum((dec(o["promo_discount_amount"]) for o in promo_orders),zero)
+    promo_rev = sum((order_amount(o) for o in promo_orders),zero)
+    promo_groups = defaultdict(list)
+    for o in promo_orders:
+        promo_groups[o["promo_id"]].append(o)
+    referral_signups = {r["referred_id"] for r in referrals if within(r.get("created_at"))}
+    rewarded = [r for r in referrals if within(r.get("rewarded_at"))]
+    ref_orders = {r["order_id"]:order_map[r["order_id"]] for r in rewarded if r.get("order_id") in order_map and eligible(order_map[r["order_id"]])}
+    ref_rewards = sum((dec(r["amount"]) for r in journal if within(r.get("created_at")) and r["operation_type"] in ("referral_inviter","referral_invited","referral_reversal")),zero)
+    ad_spend = zero
+    ad_count = 0
+    for e in expenses:
+        if e["category"]!="advertising" or e.get("voided_at"):
+            continue
+        day = date.fromisoformat(e["expense_date"])
+        if start is not None and not (start.date()<=day<=end.date() and (day!=end.date() or end.time()!=time.min)):
+            continue
+        ad_spend += dec(e["amount"])
+        ad_count += 1
+    first = {}
+    for o in orders:
+        if eligible(o) and o.get("created_at"):
+            t = parse_date(o["created_at"])
+            uid = o["user_id"]
+            if uid not in first or t<first[uid]:
+                first[uid]=t
+    new_buyers = sum(start is None or start<=t<end for t in first.values())
+    lines = [
+        "📣 SMART MARKETING — АНАЛІТИКА", PERIODS[period], "",
+        f"Автоматичних повідомлень надіслано: {len(delivered)}",
+        f"Унікальних отримувачів: {len({d['user_id'] for d in delivered.values()})}",
+        f"Підтверджені переходи: {len(opened)} ({pct(len(opened),len(delivered))})",
+        f"Пов’язані замовлення: {len(attributed)}",
+        f"Виконані без ознак повернення: {len(linked_completed)}",
+        f"Оборот пов’язаних виконаних: {money(attributed_revenue)} грн",
+        f"Помилки / невідомий результат (створені за період): {statuses['failed']} / {statuses['unknown']}",
+        f"Ручні розсилки, надіслано: {len(manual_sent)}",
+        f"Унікальні отримувачі ручних: {len({r['user_id'] for r in manual_sent})}",
+        "", "🏆 Топ сценаріїв / кампаній:"
+    ]
+    for k,n in by_group.most_common(5):
+        title = scenario_names.get(k[1],k[1]) if k[0]=="scenario" else campaign_names.get(k[1],f"#{k[1]}")
+        lines.append(f"• {label(title)}: {n} надс. / {opens_group[k]} перех. / {completed_group[k]} викон. / {money(rev_group[k])} грн")
+    if not by_group:
+        lines.append("Немає відправок за період.")
+    lines.extend(["","🎟 Промокоди", f"Виконані замовлення зі знижкою: {len(promo_orders)}",f"Сума знижок: {money(promo_discount)} грн",f"Оборот: {money(promo_rev)} грн"])
+    for pid,group_orders in sorted(promo_groups.items(),key=lambda x:(-len(x[1]),x[0]))[:3]:
+        p = promo_map.get(pid,{})
+        title = p.get("code") if p.get("audience")=="all" else f"#{pid}"
+        lines.append(f"• {label(title)}: {len(group_orders)} зам.")
+    lines.extend(["","🤝 Реферальна програма",f"Нові запрошені: {len(referral_signups)}",f"Записів винагород: {len(rewarded)}",f"Пов'язані виконані замовлення: {len(ref_orders)}",f"Оборот: {money(sum((order_amount(o) for o in ref_orders.values()),zero))} грн",f"Чисті нарахування бонусів: {money(ref_rewards)} грн", "", "💸 Рекламні витрати",f"Внесено: {money(ad_spend)} грн ({ad_count} записів)",f"Нові покупці за період: {new_buyers}"])
+    if ad_count and new_buyers:
+        lines.append(f"Витрати / усі нові покупці: {money(ad_spend/new_buyers)} грн (змішаний показник, не CAC платного каналу).")
+    else:
+        lines.append("Витрати на нового покупця: недостатньо даних.")
+    lines.extend(["CAC платної реклами / ROAS: немає зв'язку витрат із джерелом покупок.", "", "Автоматичні розсилки — когорта за датою відправки, переходи та замовлення можуть бути пізнішими. Атрибуція не доводить приріст продажів. Ручні розсилки не мають трекінгу переходів. Промо — дата замовлення; реферали — дата запрошення/винагороди; витрати — дата витрати. Оборот не є прибутком. Тестові записи можуть враховуватись."])
+    return "\n".join(lines)
+
+
+def marketing_insights_keyboard(period):
+    kb = InlineKeyboardBuilder()
+    for key,title in PERIODS.items():
+        kb.button(text=("✓ " if key==period else "")+title,callback_data=f"ap:marketing:{key}")
+    kb.button(text="⬅️ Адмін-панель",callback_data="ap:home")
+    kb.adjust(2,2,1,1)
+    return kb.as_markup()
+
+
+@router.callback_query(F.data.startswith("ap:marketing:"))
+async def marketing_insights_screen(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    await safe_answer(callback)
+    period=callback.data.split(":")[-1]
+    if period not in PERIODS:
+        return
+    keyboard=marketing_insights_keyboard(period)
+    try:
+        report=await marketing_insights_report(period)
+        await safe_edit(callback.message,report,keyboard)
+    except Exception:
+        logging.exception("Marketing insights failed")
+        await callback.message.answer("⚠️ Не вдалося завантажити аналітику маркетингу.",reply_markup=keyboard)
