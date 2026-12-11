@@ -15,6 +15,7 @@ import admin_web_auth as browser_auth
 import admin_web_orders as web_orders
 import admin_web_delivery as web_delivery
 import admin_web_catalog as web_catalog
+import admin_catalog_pro as catalog_pro
 from types import SimpleNamespace
 
 HTML = """<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SHOESSELLER ADMIN</title><link rel="stylesheet" href="/admin-app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/admin-app.js"></script></head><body><main><header><div class="mark">S<span>.</span></div><div><small>SHOESSELLER</small><h1>Business <span>Analytics</span></h1></div><div class="header-actions"><button id="refresh" aria-label="Оновити" title="Оновити">↻</button><button id="sign-out" aria-label="Вийти з веб-сесії" title="Вийти з веб-сесії" hidden>↪</button></div></header><div id="notice" role="status">Перевіряємо доступ…</div><section id="login" class="block" hidden><h2>Вхід до SHOESSELLER Business</h2><p class="muted">У приватному чаті з ботом введи /admin login. Встав одноразовий код нижче. Термін дії — 5 хвилин.</p><label for="code">Одноразовий код</label><input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="43"><button id="sign-in" class="full primary">Увійти</button></section><section id="content" hidden><div class="page-head"><div><div class="eyebrow">РОБОЧИЙ ПРОСТІР</div><h2 id="section-title">Огляд магазину</h2><p class="muted">SHOESSELLER Business 2.3</p></div><span id="updated" class="muted"></span></div><div class="toolbar period-toolbar"><label for="period">Період</label><select id="period"><option value="today" selected>Сьогодні</option><option value="yesterday">Вчора</option><option value="week">7 днів</option><option value="month">30 днів</option><option value="year">365 днів</option><option value="all">За весь час</option><option value="custom">Свій період</option></select></div><div id="custom" class="block" hidden><div class="toolbar"><label for="from">Від</label><input id="from" type="date"></div><div class="toolbar"><label for="to">До</label><input id="to" type="date"></div><button id="apply" class="full primary">Застосувати</button><p class="muted">До 366 днів включно.</p></div><div id="panel"></div></section><footer>Внутрішня аналітика · UAH · Europe/Kyiv</footer></main><nav id="nav" hidden aria-label="Розділи"><div class="side-brand">SHOESSELLER <small>BUSINESS 2.3</small></div><button data-tab="home" class="active">⌂<span>Огляд</span></button><button data-tab="orders">▣<span>Замовлення</span></button><button data-tab="finance">₴<span>Фінанси</span></button><button data-tab="customers">◎<span>Клієнти</span></button><button id="more-nav" aria-expanded="false" aria-controls="more-panel">⋯<span>Ще</span></button><div id="more-panel" class="more-panel"><button data-tab="catalog">◇<span>Каталог</span></button><button data-tab="products">▥<span>Аналітика товарів</span></button><button data-tab="marketing">↗<span>Маркетинг</span></button><button data-tab="reports">▤<span>Звіти</span></button></div></nav></body></html>"""
@@ -102,8 +103,8 @@ el('more-nav').addEventListener('click',()=>{const open=el('more-panel').classLi
 document.addEventListener('click',e=>{if(!el('nav').contains(e.target))closeMore();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMore();});
 """
-CSS += web_orders.ORDERS_CSS + web_catalog.CATALOG_CSS
-JS += web_orders.ORDERS_JS + web_delivery.DELIVERY_JS + web_catalog.CATALOG_JS + "\nstart();\n"
+CSS += web_orders.ORDERS_CSS + web_catalog.CATALOG_CSS + catalog_pro.PRO_CSS
+JS += web_orders.ORDERS_JS + web_delivery.DELIVERY_JS + web_catalog.CATALOG_JS + catalog_pro.PRO_JS + "\nstart();\n"
 
 
 def setup_admin_app(app, token, base_url, bot, get_brand):
@@ -115,7 +116,7 @@ def setup_admin_app(app, token, base_url, bot, get_brand):
         "Cache-Control":"no-store",
         "X-Content-Type-Options":"nosniff",
         "Referrer-Policy":"no-referrer",
-        "Content-Security-Policy":"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: https:; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org",
+        "Content-Security-Policy":"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob: https:; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org",
     }
     def response(data,status=200):
         return web.json_response(data,status=status,headers=headers,dumps=lambda obj:json.dumps(obj,default=lambda v:str(v) if isinstance(v,Decimal) else None,ensure_ascii=False))
@@ -169,6 +170,18 @@ def setup_admin_app(app, token, base_url, bot, get_brand):
         except Exception:
             logging.warning("Admin web authentication failed")
             return response({"error":"temporarily_unavailable"},503)
+        if action=="catalog-pro":
+            try:
+                if request.method!="POST":
+                    return response({"error":"method_not_allowed"},405)
+                if request.content_type!="application/json" or request.content_length is None or request.content_length>800000:
+                    return response({"error":"invalid_request"},400)
+                return response(await catalog_pro.change(user.id,await request.json()))
+            except ValueError:
+                return response({"error":"invalid_catalog_request"},400)
+            except Exception:
+                logging.warning("Admin catalog pro request failed")
+                return response({"error":"temporarily_unavailable"},503)
         if action in ("catalog","catalog-product","merchandising","merch-change"):
             try:
                 if action=="catalog" and request.method=="GET":
