@@ -116,6 +116,7 @@ def stats_keyboard(period="all"):
         ("Вчора", "yesterday"),
         ("7 днів", "week"),
         ("30 днів", "month"),
+        ("365 днів", "year"),
         ("📅 За весь час", "all")
     ]
 

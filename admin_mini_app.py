@@ -3,17 +3,18 @@ import asyncio
 import json
 import logging
 from decimal import Decimal
+from datetime import date, datetime, timedelta, time
 from html import unescape
 from urllib.parse import urlsplit
 from aiohttp import web
 from mini_app_auth import validate_init_data
 from admin_reports import admins, snapshot, workbook, preferences, set_preference, CADENCES
-from admin_stats import PERIODS, get_period
+from admin_stats import PERIODS, get_period, KYIV
 from admin_panel import customer_product_report, marketing_insights_report
 
-HTML = """<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SHOESSELLER ADMIN</title><link rel="stylesheet" href="/admin-app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/admin-app.js"></script></head><body><main><header><div class="mark">S<span>.</span></div><div><small>SHOESSELLER</small><h1>Business <span>Analytics</span></h1></div><button id="refresh" aria-label="Оновити">↻</button></header><div id="notice" role="status">Перевіряємо доступ…</div><section id="content" hidden><div class="toolbar"><label for="period">Період</label><select id="period"><option value="today">Сьогодні</option><option value="yesterday">Вчора</option><option value="week">7 днів</option><option value="month">30 днів</option><option value="all" selected>За весь час</option></select></div><div id="panel"></div></section><footer>Внутрішня аналітика · UAH · Europe/Kyiv</footer></main><nav id="nav" hidden aria-label="Розділи"><button data-tab="home" class="active">⌂<span>Огляд</span></button><button data-tab="finance">₴<span>Фінанси</span></button><button data-tab="customers">◎<span>Клієнти</span></button><button data-tab="products">◇<span>Товари</span></button><button data-tab="marketing">↗<span>Реклама</span></button><button data-tab="reports">▤<span>Звіти</span></button></nav></body></html>"""
+HTML = """<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>SHOESSELLER ADMIN</title><link rel="stylesheet" href="/admin-app.css"><script src="https://telegram.org/js/telegram-web-app.js"></script><script defer src="/admin-app.js"></script></head><body><main><header><div class="mark">S<span>.</span></div><div><small>SHOESSELLER</small><h1>Business <span>Analytics</span></h1></div><button id="refresh" aria-label="Оновити">↻</button></header><div id="notice" role="status">Перевіряємо доступ…</div><section id="content" hidden><div class="toolbar"><label for="period">Період</label><select id="period"><option value="today">Сьогодні</option><option value="yesterday">Вчора</option><option value="week">7 днів</option><option value="month">30 днів</option><option value="year">365 днів</option><option value="all" selected>За весь час</option><option value="custom">Свій період</option></select></div><div id="custom" class="block" hidden><div class="toolbar"><label for="from">Від</label><input id="from" type="date"></div><div class="toolbar"><label for="to">До</label><input id="to" type="date"></div><button id="apply" class="full primary">Застосувати</button><p class="muted">До 366 днів включно.</p></div><div id="panel"></div></section><footer>Внутрішня аналітика · UAH · Europe/Kyiv</footer></main><nav id="nav" hidden aria-label="Розділи"><button data-tab="home" class="active">⌂<span>Огляд</span></button><button data-tab="finance">₴<span>Фінанси</span></button><button data-tab="customers">◎<span>Клієнти</span></button><button data-tab="products">◇<span>Товари</span></button><button data-tab="marketing">↗<span>Реклама</span></button><button data-tab="reports">▤<span>Звіти</span></button></nav></body></html>"""
 
-CSS = """*{box-sizing:border-box} [hidden]{display:none!important} :root{color-scheme:dark;--red:#ff394e;--muted:#a4a4ad;--border:#303037;--panel:#19191e} body{margin:0;background:#101013;color:#f7f7f9;font:14px system-ui,-apple-system,sans-serif} main{max-width:850px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(100px + env(safe-area-inset-bottom))} header{display:flex;align-items:center;gap:12px;margin:0 0 20px} .mark{display:grid;place-items:center;background:#24242b;border:1px solid #36363e;width:50px;height:50px;border-radius:15px;font-weight:900;font-size:25px;font-style:italic;position:relative}.mark span{position:absolute;right:8px;bottom:5px;color:var(--red)} small{letter-spacing:2px;font-size:10px;color:var(--muted);font-weight:700} h1{font-size:19px;margin:3px 0 0} h1 span{color:var(--red)} button,select{font:inherit;color:inherit;background:#25252c;border:1px solid var(--border);border-radius:12px;padding:10px;cursor:pointer} button:disabled{opacity:.45;cursor:default} button:focus-visible,select:focus-visible{outline:2px solid var(--red)} #refresh{margin-left:auto;font-size:22px;width:43px} #notice{padding:12px;border:1px solid var(--border);border-radius:12px;margin:12px 0;color:var(--muted)} .toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card,.block{border:1px solid var(--border);background:var(--panel);border-radius:16px;padding:14px;min-width:0}.card small{letter-spacing:0;font-size:12px;font-weight:500}.value{font-size:clamp(17px,5vw,29px);font-weight:750;margin-top:8px;overflow-wrap:anywhere}.block{margin-top:12px}.block h2{font-size:15px;margin:0 0 12px}.muted,footer{color:var(--muted);font-size:12px;line-height:1.5} footer{margin-top:20px} .report{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:13px}.barrow{display:grid;grid-template-columns:70px 1fr 90px;align-items:center;gap:8px;margin:10px 0;font-size:11px}.track{background:#303037;border-radius:5px;height:9px;overflow:hidden}.fill{height:100%;background:var(--red);border-radius:5px}.amount{text-align:right;font-variant-numeric:tabular-nums}.full{width:100%;margin:6px 0}.primary{background:var(--red);border:0;color:#fff;font-weight:700}.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0}.switch input{accent-color:var(--red);width:22px;height:22px} nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(6,1fr);background:#19191f;border-top:1px solid var(--border);padding:6px 3px calc(8px + env(safe-area-inset-bottom));z-index:10} nav button{background:none;border:none;border-radius:10px;font-size:21px;padding:5px 0;color:var(--muted)}nav button span{font-size:10px;display:block;margin-top:3px}nav button.active{color:var(--red);background:#2a2026} @media(min-width:700px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}nav{max-width:850px;margin:auto;border-radius:14px 14px 0 0}}"""
+CSS = """*{box-sizing:border-box} [hidden]{display:none!important} :root{color-scheme:dark;--red:#ff394e;--muted:#a4a4ad;--border:#303037;--panel:#19191e} body{margin:0;background:#101013;color:#f7f7f9;font:14px system-ui,-apple-system,sans-serif} main{max-width:850px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(100px + env(safe-area-inset-bottom))} header{display:flex;align-items:center;gap:12px;margin:0 0 20px} .mark{display:grid;place-items:center;background:#24242b;border:1px solid #36363e;width:50px;height:50px;border-radius:15px;font-weight:900;font-size:25px;font-style:italic;position:relative}.mark span{position:absolute;right:8px;bottom:5px;color:var(--red)} small{letter-spacing:2px;font-size:10px;color:var(--muted);font-weight:700} h1{font-size:19px;margin:3px 0 0} h1 span{color:var(--red)} button,select,input[type=date]{font:inherit;color:inherit;background:#25252c;border:1px solid var(--border);border-radius:12px;padding:10px;cursor:pointer} button:disabled{opacity:.45;cursor:default} button:focus-visible,select:focus-visible{outline:2px solid var(--red)} #refresh{margin-left:auto;font-size:22px;width:43px} #notice{padding:12px;border:1px solid var(--border);border-radius:12px;margin:12px 0;color:var(--muted)} .toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:15px;color:var(--muted)} .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card,.block{border:1px solid var(--border);background:var(--panel);border-radius:16px;padding:14px;min-width:0}.card small{letter-spacing:0;font-size:12px;font-weight:500}.value{font-size:clamp(17px,5vw,29px);font-weight:750;margin-top:8px;overflow-wrap:anywhere}.block{margin-top:12px}.block h2{font-size:15px;margin:0 0 12px}.muted,footer{color:var(--muted);font-size:12px;line-height:1.5} footer{margin-top:20px} .report{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;font-size:13px}.barrow{display:grid;grid-template-columns:70px 1fr 90px;align-items:center;gap:8px;margin:10px 0;font-size:11px}.track{background:#303037;border-radius:5px;height:9px;overflow:hidden}.fill{height:100%;background:var(--red);border-radius:5px}.amount{text-align:right;font-variant-numeric:tabular-nums}.full{width:100%;margin:6px 0}.primary{background:var(--red);border:0;color:#fff;font-weight:700}.switch{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0}.switch input{accent-color:var(--red);width:22px;height:22px} nav{position:fixed;bottom:0;left:0;right:0;display:grid;grid-template-columns:repeat(6,1fr);background:#19191f;border-top:1px solid var(--border);padding:6px 3px calc(8px + env(safe-area-inset-bottom));z-index:10} nav button{background:none;border:none;border-radius:10px;font-size:21px;padding:5px 0;color:var(--muted)}nav button span{font-size:10px;display:block;margin-top:3px}nav button.active{color:var(--red);background:#2a2026} @media(min-width:700px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}nav{max-width:850px;margin:auto;border-radius:14px 14px 0 0}}"""
 
 JS = """'use strict';
 const tg=window.Telegram?.WebApp;
@@ -35,12 +36,15 @@ async function request(path,opts={}){
 function grid(items){const g=node('div','grid');for(const [name,value] of items){const c=node('div','card');c.append(node('small','',name),node('div','value',String(value)));g.append(c);}panel.append(g);}
 function block(title){const b=node('section','block');b.append(node('h2','',title));panel.append(b);return b;}
 function note(text){panel.append(node('p','muted',text));}
+function queryPeriod(){const q=new URLSearchParams({period:period.value});if(period.value==='custom'){const from=el('from').value,to=el('to').value;if(!from||!to||from>to)throw new Error('Вибери коректний період.');q.set('from',from);q.set('to',to);}return q.toString();}
+function syncPeriod(){const allowed=['home','finance','reports'].includes(tab);period.querySelector('[value=custom]').disabled=!allowed;if(!allowed&&period.value==='custom')period.value='month';el('custom').hidden=period.value!=='custom';}
+function resultChart(rows){const b=block('Внесений фінансовий результат · останні 14 дат');if(!rows.length){b.append(node('p','muted','Немає даних'));return;}const recent=rows.slice(-14),max=Math.max(1,...recent.map(r=>Math.abs(Number(r[5]))));for(const r of recent){const row=node('div','barrow'),track=node('div','track'),fill=node('div','fill'),v=Number(r[5]);fill.style.width=(Math.abs(v)/max*100)+'%';fill.style.background=v<0?'#ff394e':'#39b881';track.append(fill);row.append(node('span','',r[0].slice(5)),track,node('span','amount',cash(v)));b.append(row);b.append(node('div','muted','Закрито фінансово: '+r[6]+'/'+r[7]));}b.append(node('p','muted','Показує лише внесені фінансові записи та витрати; неповні дані не є чистим прибутком.'));}
 function chart(rows){const b=block('Динаміка обороту · останні 14 дат з даними');if(!rows.length){b.append(node('p','muted','Немає даних за період'));return;}const recent=rows.slice(-14);const max=Math.max(1,...recent.map(r=>Math.max(0,Number(r[3]))));for(const r of recent){const row=node('div','barrow'),track=node('div','track'),fill=node('div','fill');fill.style.width=Math.min(100,Math.max(0,Number(r[3])/max*100))+'%';track.append(fill);row.append(node('span','',r[0].slice(5)),track,node('span','amount',cash(r[3])));b.append(row);}}
 function report(text,title){block(title).append(node('div','report',text));}
 async function load(){
   const current=++seq;controller?.abort();controller=new AbortController();
   const signal=controller.signal;panel.replaceChildren();msg('Завантажуємо дані…');
-  const p=period.value;
+  syncPeriod();
   try{
     if(tab==='reports'){
       const d=await(await request('preferences',{signal})).json();if(current!==seq)return;
@@ -50,16 +54,18 @@ async function load(){
         input.addEventListener('change',async()=>{const wanted=input.checked;input.disabled=true;try{await request('preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cadence:key,enabled:wanted})});msg('Налаштування збережено');}catch(e){input.checked=!wanted;msg(e.message);}finally{input.disabled=false;}});
       }
       const exp=block('Експорт Excel'),button=node('button','full primary','Завантажити звіт XLSX');
-      exp.append(button);button.addEventListener('click',async()=>{button.disabled=true;try{const res=await request('export?period='+encodeURIComponent(period.value));const blob=await res.blob();const url=URL.createObjectURL(blob),link=node('a');link.href=url;link.download='SHOESSELLER_'+period.value+'.xlsx';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);msg('Файл підготовлено. Якщо Telegram не підтримує завантаження, скористайся CRM → Звіти та Excel.');}catch(e){msg(e.message);}finally{button.disabled=false;}});
+      exp.append(button);button.addEventListener('click',async()=>{button.disabled=true;try{const res=await request('export?'+queryPeriod());const blob=await res.blob();const url=URL.createObjectURL(blob),link=node('a');link.href=url;link.download='SHOESSELLER_'+period.value+'.xlsx';document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);msg('Файл підготовлено. Якщо Telegram не підтримує завантаження, скористайся CRM → Звіти та Excel.');}catch(e){msg(e.message);}finally{button.disabled=false;}});
       note('Автозвіти можуть затримуватися, якщо сервер спить.');msg('');return;
     }
-    const d=await(await request('data?section='+tab+'&period='+encodeURIComponent(p),{signal})).json();if(current!==seq)return;
+    const d=await(await request('data?section='+tab+'&'+queryPeriod(),{signal})).json();if(current!==seq)return;
     if(tab==='home'){
       grid([['Оборот',cash(d.turnover)],['Замовлення',d.orders],['Виконані',d.completed],['Середній чек',cash(d.average)],['Витрати',cash(d.expenses)],['Результат (частковий)',cash(d.result)]]);
       chart(d.days);
+      resultChart(d.days);
       note('Фінансово закриті: '+d.settled+'/'+d.closed+'. Оборот не дорівнює чистому прибутку.');
     }else if(tab==='finance'){
       grid([['Отримано',cash(d.received)],['Закупівля',cash(d.purchase)],['Повернення',cash(d.refunds)],['Відшкодування',cash(d.recoveries)],['Валовий результат',cash(d.gross)],['Витрати',cash(d.expenses)],['Внесений результат',cash(d.result)],['Закриті фінансово',d.settled+'/'+d.closed]]);
+      resultChart(d.days);
       const b=block('Категорії витрат');for(const r of d.expense_groups)b.append(node('p','',r[0]+' · '+cash(r[1])));if(!d.expense_groups.length)b.append(node('p','muted','Витрати не внесені'));
       note('Результат лише за внесеними даними. Фактичні суми редагуються в CRM → Фінанси.');
     }else{report(d.text,{customers:'Покупці',products:'Моделі та розміри',marketing:'Ефективність маркетингу'}[tab]);}
@@ -71,7 +77,8 @@ async function start(){
   try{tg.ready();tg.expand();await request('access');el('content').hidden=false;el('nav').hidden=false;await load();}catch(e){msg(e.message);}
 }
 el('refresh').addEventListener('click',()=>{if(el('content').hidden)start();else load();});
-period.addEventListener('change',load);
+period.addEventListener('change',()=>{syncPeriod();if(period.value!=='custom')load();else msg('Вибери дати та натисни «Застосувати».');});
+el('apply').addEventListener('click',load);
 el('nav').addEventListener('click',e=>{const b=e.target.closest('button[data-tab]');if(!b||!tabs.includes(b.dataset.tab))return;tab=b.dataset.tab;for(const x of el('nav').querySelectorAll('button'))x.classList.toggle('active',x===b);load();});
 start();
 """
@@ -110,9 +117,26 @@ def setup_admin_app(app, token, base_url):
             return response({"error":"admin_required"},403)
         action=request.match_info["action"]
         period=request.query.get("period","all")
-        if period not in PERIODS:
+        if period not in PERIODS and period != "custom":
             return response({"error":"invalid_period"},400)
         try:
+            if period == "custom":
+                if action not in ("data","export"):
+                    return response({"error":"invalid_period"},400)
+                try:
+                    first=date.fromisoformat(request.query.get("from",""))
+                    last=date.fromisoformat(request.query.get("to",""))
+                    today=datetime.now(KYIV).date()
+                    if not first<=last<=today or (last-first).days>365:
+                        raise ValueError
+                    start=datetime.combine(first,time.min,tzinfo=KYIV)
+                    end=min(datetime.combine(last+timedelta(days=1),time.min,tzinfo=KYIV),datetime.now(KYIV))
+                    title=f"{first.isoformat()} — {last.isoformat()}"
+                except (ValueError,OverflowError):
+                    return response({"error":"invalid_period"},400)
+            else:
+                start,end=get_period(period)
+                title=PERIODS[period]
             if action=="access" and request.method=="GET":
                 return response({"ok":True})
             if action=="preferences" and request.method=="GET":
@@ -128,16 +152,18 @@ def setup_admin_app(app, token, base_url):
             if action=="data" and request.method=="GET":
                 section=request.query.get("section","home")
                 if section in ("home","finance"):
-                    data=await snapshot(*get_period(period))
+                    data=await snapshot(start,end)
                     return response(data)
+                if period == "custom":
+                    return response({"error":"invalid_period"},400)
                 if section in ("customers","products"):
                     return response({"text":unescape(await customer_product_report(section,period))})
                 if section=="marketing":
                     return response({"text":unescape(await marketing_insights_report(period))})
                 return response({"error":"invalid_section"},400)
             if action=="export" and request.method=="GET":
-                data=await snapshot(*get_period(period))
-                binary=await asyncio.to_thread(workbook,data,PERIODS[period])
+                data=await snapshot(start,end)
+                binary=await asyncio.to_thread(workbook,data,title)
                 return web.Response(body=binary,content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={**headers,"Content-Disposition":f'attachment; filename="SHOESSELLER_{period}.xlsx"'})
             return response({"error":"not_found"},404)
         except Exception:
