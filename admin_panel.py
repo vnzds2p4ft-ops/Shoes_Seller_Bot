@@ -61,6 +61,7 @@ def admin_menu():
 
     buttons = [
         ("📊 Статистика", "ap:stats"),
+        ("📑 Звіти та Excel", "ap:reports"),
         ("💰 Фінанси", "ap:finance:all"),
         ("👥 Аналітика клієнтів", "ap:insights:customers:all"),
         ("👟 Аналітика товарів", "ap:insights:products:all"),
@@ -653,3 +654,39 @@ async def marketing_insights_screen(callback: CallbackQuery):
     except Exception:
         logging.exception("Marketing insights failed")
         await callback.message.answer("⚠️ Не вдалося завантажити аналітику маркетингу.",reply_markup=keyboard)
+
+
+# Smart Reports 1.3.5
+async def reports_screen(callback):
+    from admin_reports import preferences, CADENCES
+    prefs=await preferences(callback.from_user.id)
+    kb=InlineKeyboardBuilder()
+    for cadence,title in CADENCES.items():
+        enabled=bool(prefs.get(cadence))
+        kb.button(text=f"{'🟢' if enabled else '⚪'} {title}",callback_data=f"ap:reports:toggle:{cadence}:{'off' if enabled else 'on'}")
+    for period,title in PERIODS.items():
+        kb.button(text=f"📥 Excel · {title}",callback_data=f"ap:reports:export:{period}")
+    kb.button(text="⬅️ Адмін-панель",callback_data="ap:home")
+    kb.adjust(1,1,1,2,2,1,1)
+    await safe_edit(callback.message,"📑 SMART REPORTS\n\nАвтоматичні звіти о 09:00 (Київ), за попередній завершений день, тиждень (понеділок) або місяць (1 число). Якщо сервер спить, можливе надсилання пізніше того ж дня. Усі розклади початково вимкнені.\n\nExcel — зведення, дні, моделі, витрати, маркетинг. Обери період.",kb.as_markup())
+
+
+@router.callback_query(F.data == "ap:reports")
+@router.callback_query(F.data.startswith("ap:reports:"))
+async def admin_reports_callback(callback: CallbackQuery):
+    if not await check_admin(callback):
+        return
+    from admin_reports import export, set_preference, CADENCES
+    await safe_answer(callback)
+    parts=callback.data.split(":")
+    try:
+        if len(parts)==5 and parts[2]=="toggle" and parts[3] in CADENCES and parts[4] in ("on","off"):
+            await set_preference(callback.from_user.id,parts[3],parts[4]=="on")
+            await reports_screen(callback)
+        elif len(parts)==4 and parts[2]=="export" and parts[3] in PERIODS:
+            await export(callback.message,callback.from_user.id,parts[3])
+        elif len(parts)==2:
+            await reports_screen(callback)
+    except Exception:
+        logging.exception("Smart Reports action failed")
+        await callback.message.answer("⚠️ Не вдалося обробити звіт.")
