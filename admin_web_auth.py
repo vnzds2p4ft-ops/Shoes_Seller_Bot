@@ -24,7 +24,7 @@ async def issue(uid):
         raise PermissionError
     raw = secrets.token_urlsafe(32)
     stamp = now()
-    await api("POST","admin_web_login_tokens",data={"token_hash":digest(raw),"admin_id":uid,"expires_at":(stamp+timedelta(minutes=5)).isoformat()},prefer="return=minimal")
+    await api("POST","admin_web_login_tokens",data={"token_hash":digest(raw),"admin_id":uid,"expires_at":(stamp+timedelta(minutes=5)).isoformat()},prefer="return=representation")
     return raw
 
 async def exchange(raw):
@@ -36,7 +36,7 @@ async def exchange(raw):
         return None
     uid=rows[0]["admin_id"]
     session=secrets.token_urlsafe(32)
-    await api("POST","admin_web_sessions",data={"session_hash":digest(session),"admin_id":uid,"expires_at":(stamp+timedelta(seconds=SESSION_SECONDS)).isoformat()},prefer="return=minimal")
+    await api("POST","admin_web_sessions",data={"session_hash":digest(session),"admin_id":uid,"expires_at":(stamp+timedelta(seconds=SESSION_SECONDS)).isoformat()},prefer="return=representation")
     return session
 
 async def identity(raw):
@@ -49,11 +49,11 @@ async def identity(raw):
 
 async def revoke(raw):
     if valid(raw):
-        await api("PATCH","admin_web_sessions",{"session_hash":"eq."+digest(raw),"revoked_at":"is.null"},{"revoked_at":now().isoformat()},"return=minimal")
+        await api("PATCH","admin_web_sessions",{"session_hash":"eq."+digest(raw),"revoked_at":"is.null"},{"revoked_at":now().isoformat()},"return=representation")
 
 async def revoke_all(uid):
     if uid not in admins():
         raise PermissionError
     stamp=now().isoformat()
-    await api("PATCH","admin_web_sessions",{"admin_id":f"eq.{uid}","revoked_at":"is.null"},{"revoked_at":stamp},"return=minimal")
-    await api("PATCH","admin_web_login_tokens",{"admin_id":f"eq.{uid}","consumed_at":"is.null"},{"consumed_at":stamp},"return=minimal")
+    await api("PATCH","admin_web_sessions",{"admin_id":f"eq.{uid}","revoked_at":"is.null"},{"revoked_at":stamp},"return=representation")
+    await api("PATCH","admin_web_login_tokens",{"admin_id":f"eq.{uid}","consumed_at":"is.null"},{"consumed_at":stamp},"return=representation")
