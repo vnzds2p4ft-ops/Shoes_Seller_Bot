@@ -105,6 +105,7 @@ np_notifications_task = None
 np_auto_complete_task = None
 np_return_tasks = []
 marketing_task = None
+reports_task = None
 new_products_lock = asyncio.Lock()
 
 
@@ -1467,7 +1468,7 @@ async def unknown(message: Message):
 
 
 async def on_startup(bot: Bot):
-    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks, marketing_task
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks, marketing_task, reports_task
 
     await bot.set_webhook(
         url=f"{BASE_URL.rstrip('/')}/webhook",
@@ -1495,6 +1496,8 @@ async def on_startup(bot: Bot):
     broadcast_recovery_task = asyncio.create_task(
         recovery_loop(bot)
     )
+    from admin_reports import worker as reports_worker
+    reports_task = asyncio.create_task(reports_worker(bot))
     if os.getenv("SMART_MARKETING_ENABLED", "0") == "1":
         from smart_marketing import worker
         marketing_task = asyncio.create_task(worker(bot, get_brand))
@@ -1512,7 +1515,7 @@ async def on_startup(bot: Bot):
 
 
 async def on_shutdown():
-    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks, marketing_task
+    global new_products_task, broadcast_recovery_task, np_tracking_task, np_notifications_task, np_auto_complete_task, np_return_tasks, marketing_task, reports_task
 
     tasks = [
         task for task in (
@@ -1522,6 +1525,7 @@ async def on_shutdown():
             np_notifications_task,
             np_auto_complete_task,
             marketing_task,
+            reports_task,
             *np_return_tasks
         )
         if task is not None
@@ -1541,6 +1545,7 @@ async def on_shutdown():
     np_auto_complete_task = None
     np_return_tasks = []
     marketing_task = None
+    reports_task = None
 
 
 async def health(request):
