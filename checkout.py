@@ -688,6 +688,15 @@ async def confirm_order(
         if session != data.get("session"):
             return
 
+        from admin_web_settings import checkout_status
+        try:
+            store = await checkout_status()
+        except Exception:
+            store = {"checkout_paused": True, "maintenance_message": "Оформлення тимчасово недоступне."}
+        if store["checkout_paused"]:
+            await callback.message.answer(store["maintenance_message"], parse_mode=None)
+            return
+
         if not ADMIN_IDS:
             await callback.message.answer(
                 "⚠️ Оформлення тимчасово недоступне. "
