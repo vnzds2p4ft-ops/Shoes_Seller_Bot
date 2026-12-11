@@ -3,6 +3,8 @@ import os
 import aiohttp
 import json
 import logging
+from collections import Counter
+from html import escape
 
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
@@ -134,6 +136,49 @@ async def fetch_rows(table, fields, order, *, precise=False):
     return rows
 
 
+def order_amount(order):
+    """Use the saved payable amount; only legacy rows fall back to price."""
+    value = order.get("final_price")
+    return Decimal(str(order["price"] if value is None else value))
+
+
+def sales_details(orders, selected_orders, start, end):
+    zero = Decimal("0")
+    completed = [o for o in selected_orders if o["status"] == "completed"]
+    buyer_orders = Counter(o["user_id"] for o in completed)
+    models = Counter()
+    names = {}
+    sizes = Counter()
+    for o in completed:
+        key = o.get("product_key") or o.get("article") or o.get("product_name")
+        if key:
+            models[key] += 1
+            names[key] = o.get("product_name") or o.get("article") or str(key)
+        if o.get("size"):
+            sizes[str(o["size"])] += 1
+    previous = None
+    if start is not None and end is not None:
+        previous_start = start - (end - start)
+        previous = sum((order_amount(o) for o in orders
+                        if o["status"] == "completed"
+                        and in_period(o["created_at"], previous_start, start)), zero)
+    return {
+        "legacy": sum(o.get("final_price") is None for o in completed),
+        "paid_recorded": sum((Decimal(str(o.get("paid_amount") or 0))
+                              for o in selected_orders
+                              if o.get("payment_status") in ("paid", "partially_paid")), zero),
+        "completed_unconfirmed": sum(o.get("payment_status") != "paid" for o in completed),
+        "active_value": sum((order_amount(o) for o in selected_orders
+                             if o["status"] in ("new", "accepted", "shipped")
+                             and o.get("np_return_status") == "none"), zero),
+        "return_count": sum(o.get("np_return_status") not in (None, "none") for o in selected_orders),
+        "repeat_buyers": sum(n >= 2 for n in buyer_orders.values()),
+        "models": [(names[key], count) for key, count in models.most_common(3)],
+        "sizes": sizes.most_common(3),
+        "previous_turnover": previous,
+    }
+
+
 async def get_statistics(period="all"):
     start, end = get_period(period)
 
@@ -145,8 +190,8 @@ async def get_statistics(period="all"):
 
     orders = await fetch_rows(
         "orders",
-        "id,user_id,price,status,created_at,promo_discount_amount",
-        "id.asc"
+        "id,user_id,price,final_price,status,created_at,promo_discount_amount,payment_status,paid_amount,np_return_status,product_key,product_name,article,size",
+        "id.asc", precise=True
     )
 
     selected_orders = [
@@ -194,9 +239,7 @@ async def get_statistics(period="all"):
             statuses[status] += 1
 
         if status == "completed":
-            turnover += Decimal(
-                str(order["price"])
-            )
+            turnover += order_amount(order)
 
             buyers.add(order["user_id"])
 
@@ -229,7 +272,8 @@ async def get_statistics(period="all"):
         "total_orders": len(selected_orders),
         "statuses": statuses,
         "turnover": turnover,
-        "average_check": average_check
+        "average_check": average_check,
+        "sales_details": sales_details(orders, selected_orders, start, end)
     }
 
 
@@ -239,6 +283,40 @@ def money(value):
         .replace(",", " ")
         .replace(".", ",")
     )
+
+
+def sales_details_text(stats):
+    d = stats["sales_details"]
+    def safe_label(value):
+        return escape(" ".join(str(value).split())[:65])
+    lines = [
+        "",
+        "",
+        "📈 SMART ANALYTICS",
+        f"Підтверджені суми оплат: {money(d['paid_recorded'])} грн",
+        f"Виконано без повної підтвердженої оплати: {d['completed_unconfirmed']}",
+        f"Вартість активних замовлень без повернення: {money(d['active_value'])} грн",
+        f"Замовлень з ознакою повернення: {d['return_count']}",
+        f"Покупців з 2+ виконаними замовленнями за період: {d['repeat_buyers']}",
+    ]
+    if d["legacy"]:
+        lines.append(f"Старі замовлення без final_price: {d['legacy']} (використано price).")
+    if d["previous_turnover"] is not None:
+        previous = d["previous_turnover"]
+        delta = stats["turnover"] - previous
+        lines.append(f"Попередній рівний період: {money(previous)} грн")
+        lines.append(f"Зміна обороту: {'+' if delta > 0 else ''}{money(delta)} грн")
+    if d["models"]:
+        lines.append("🏆 Топ моделей (виконані):")
+        lines.extend(f"• {safe_label(name)} — {count}" for name, count in d["models"])
+    if d["sizes"]:
+        lines.append("📏 Топ розмірів: " + ", ".join(f"{safe_label(size)} — {count}" for size, count in d["sizes"]))
+    lines.extend([
+        "",
+        "Показники за датою створення замовлень; оплати — накопичені підтверджені суми, без вирахування повернень.",
+        "Чистий прибуток: не розраховано (немає обліку фактичної собівартості та витрат).",
+    ])
+    return "\n".join(lines)
 
 
 def statistics_text(stats):
@@ -283,12 +361,12 @@ def statistics_text(stats):
 
         "💰 ФІНАНСИ\n\n"
 
-        f"Оборот виконаних замовлень: "
+        f"Оборот виконаних замовлень (до повернень): "
         f"{money(stats['turnover'])} грн\n"
 
         f"Середній чек: "
         f"{money(stats['average_check'])} грн"
-    ) + loyalty_text(stats.get("loyalty")) + f"\n\n🎟 ПРОМОКОДИ\nВиконаних замовлень: {stats['promo_count']}\nЗнижки: {money(stats['promo_total'])} грн"
+    ) + sales_details_text(stats) + loyalty_text(stats.get("loyalty")) + f"\n\n🎟 ПРОМОКОДИ\nВиконаних замовлень: {stats['promo_count']}\nЗнижки: {money(stats['promo_total'])} грн"
 
 
 async def get_loyalty_report(start, end):
