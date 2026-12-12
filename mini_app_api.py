@@ -204,6 +204,18 @@ def setup_mini_app_api(app, token, get_brand, bot=None):
 
     async def favorites(request):
         rows = await get_favorites(request['customer'].id)
+        if request.query.get('details') == '1' and rows:
+            # Resolve against the same catalog used by cart validation. Do not
+            # substitute a different offer when a saved key is ambiguous.
+            wanted = {r['product_key'] for r in rows}
+            offers = {}
+            for p in await catalog_rows():
+                key = p['product_key']
+                if key in wanted:
+                    offers.setdefault(key, []).append(p)
+            rows = [{**r, 'product': offers[r['product_key']][0]
+                     if len(offers.get(r['product_key'], [])) == 1 else None}
+                    for r in rows]
         return web.json_response({'items': rows})
 
     async def favorite_write(request):
